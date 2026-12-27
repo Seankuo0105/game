@@ -1,0 +1,1617 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D 巴士大逃脫 (Bus Escape 3D)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #bfe4ff;
+      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .hud-glass {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 10px 26px -6px rgba(15, 23, 42, 0.14);
+    }
+
+    .hud-btn {
+      transition: transform 0.12s ease, background-color 0.15s ease;
+    }
+    .hud-btn:hover { background-color: #f1f5f9; transform: translateY(-1px); }
+    .hud-btn:active { transform: scale(0.93); }
+
+    .modal-backdrop {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    .modal-backdrop.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .modal-card {
+      transform: scale(0.88) translateY(12px);
+      transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .modal-backdrop.show .modal-card {
+      transform: scale(1) translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 3D WebGL Canvas -->
+  <div id="canvas-container"></div>
+
+  <!-- Top Floating HUD -->
+  <header class="fixed top-3 left-3 right-3 z-20 pointer-events-none flex justify-center">
+    <div class="w-full max-w-2xl flex flex-wrap items-center justify-between gap-2">
+      <!-- Left: Level & Stats -->
+      <div class="hud-glass pointer-events-auto rounded-2xl px-4 py-2.5 flex items-center gap-3 sm:gap-4">
+        <div class="flex items-center gap-2">
+          <span class="text-xl sm:text-2xl">🚌</span>
+          <div>
+            <div id="level-label" class="text-sm sm:text-base font-black text-slate-800 leading-tight">第 1 關</div>
+            <div class="text-[11px] font-bold text-slate-500">3D 巴士大逃脫</div>
+          </div>
+        </div>
+        <div class="h-7 w-px bg-slate-200"></div>
+        <div class="flex items-center gap-3 text-xs sm:text-sm font-bold">
+          <div class="flex items-center gap-1.5 text-slate-700" title="剩餘排隊乘客">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-amber-100 text-amber-600 text-xs">🧍</span>
+            <span id="passengers-count">0</span>
+          </div>
+          <div class="flex items-center gap-1.5 text-slate-700" title="停車場剩餘車輛">
+            <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-100 text-sky-600 text-xs">🚐</span>
+            <span id="buses-count">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Controls -->
+      <div class="hud-glass pointer-events-auto rounded-2xl p-1.5 flex items-center gap-1.5">
+        <button id="btn-sound" class="hud-btn w-10 h-10 rounded-xl flex items-center justify-center text-lg bg-white/80 text-slate-700" title="開關音效">🔊</button>
+        <button id="btn-camera" class="hud-btn w-10 h-10 rounded-xl flex items-center justify-center text-lg bg-white/80 text-slate-700" title="重置視角">🎥</button>
+        <button id="btn-restart" class="hud-btn px-3 h-10 rounded-xl flex items-center justify-center gap-1 text-sm font-bold bg-white/80 text-slate-700" title="重新開始本關">
+          <span>🔄</span><span class="hidden sm:inline">重來</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bottom Floating Helper Tip -->
+  <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+    <div class="hud-glass rounded-full px-4 py-1.5 text-xs sm:text-sm font-bold text-slate-600 whitespace-nowrap">
+      點擊無阻礙巴士派車・灰車「？」清空前路即揭曉顏色・拖曳轉視角
+    </div>
+  </div>
+
+  <!-- Victory / Game Over Modal -->
+  <div id="modal-backdrop" class="modal-backdrop fixed inset-0 z-30 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="modal-card bg-white rounded-3xl p-6 sm:p-7 w-full max-w-sm text-center shadow-2xl border border-slate-100">
+      <div id="modal-emoji" class="text-6xl mb-2">🎉</div>
+      <h2 id="modal-title" class="text-2xl font-black text-slate-800 mb-2">過關成功！</h2>
+      <p id="modal-desc" class="text-sm font-medium text-slate-500 mb-6 leading-relaxed">所有乘客都順利搭上巴士出發啦！</p>
+      <div id="modal-actions" class="flex items-center justify-center gap-3"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. SPATIAL ARCHITECTURE (COMPLETE ENTRY / DEPARTURE SEPARATION)
+      // =========================================================================
+      const GRID_SIZE = 6;
+      const CELL_SIZE = 1.85;
+      const LOT_OFFSET_Z = 3.5;       // 6x6 lot spans X: [-5.55, +5.55], Z: [-2.05, +9.05]
+      const SLOT_COUNT = 4;
+
+      // Perimeter & Approach Roads (South of Slots)
+      const ROAD_LEFT_X = -7.8;
+      const ROAD_RIGHT_X = 7.8;
+      const ROAD_BOTTOM_Z = 11.2;
+      const ENTRY_LANE_Z = -3.6;      // Dedicated Entry Approach Lane (South of slots)
+
+      // 4 Boarding Slots (numbered 1..4)
+      const SLOT_Z = -8.2;
+      const SLOT_XS = [-4.8, -1.6, 1.6, 4.8];
+
+      // Dedicated Departure Lane (North of Slots, One-Way Eastbound +X)
+      const DEPART_LANE_Z = -12.0;
+      const DEPART_CLEAR_Z = -10.6;   // Entering bus waits at ENTRY_LANE_Z until previous departs past this Z
+      const EXIT_OFFSCREEN_X = 26.0;
+
+      // Elevated Passenger Plaza (North): z = -16.5 to -13.8 (4 serpentine rows, up to 52 passengers)
+      const MAX_VISIBLE_PASSENGERS = 52;
+      const SERPENTINE_POSITIONS = [];
+      (function buildSerpentineQueueCoords() {
+        const rows = 4;
+        const perRow = 13;
+        const startX = -5.4;
+        const endX = 5.4;
+        const rowZs = [-14.05, -14.78, -15.51, -16.24];
+        for (let r = 0; r < rows; r++) {
+          const z = rowZs[r];
+          for (let i = 0; i < perRow; i++) {
+            const t = i / (perRow - 1);
+            // Even rows go Left -> Right, Odd rows go Right -> Left
+            const x = (r % 2 === 0) ? (startX + t * (endX - startX)) : (endX - t * (endX - startX));
+            SERPENTINE_POSITIONS.push(new THREE.Vector3(x, 0.28, z));
+          }
+        }
+      })();
+
+      const COLORS = ['red', 'blue', 'green', 'yellow', 'purple'];
+      const COLOR_HEX = {
+        red:    { main: 0xef4444, dark: 0xb91c1c, css: '#ef4444' },
+        blue:   { main: 0x3b82f6, dark: 0x1d4ed8, css: '#3b82f6' },
+        green:  { main: 0x22c55e, dark: 0x15803d, css: '#22c55e' },
+        yellow: { main: 0xf59e0b, dark: 0xb45309, css: '#f59e0b' },
+        purple: { main: 0xa855f7, dark: 0x7e22ce, css: '#a855f7' }
+      };
+      const MYSTERY_COLOR = 0x334155;
+
+      // Local +Z is the front of the bus mesh.
+      const DIR_YAW = { D: 0, R: Math.PI / 2, U: Math.PI, L: -Math.PI / 2 };
+
+      // =========================================================================
+      // 2. PROCEDURAL WEB AUDIO API SFX
+      // =========================================================================
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      let audioCtx = null;
+      let soundEnabled = true;
+
+      function ensureAudio() {
+        if (!soundEnabled || !AudioCtx) return null;
+        try {
+          if (!audioCtx) audioCtx = new AudioCtx();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          return audioCtx;
+        } catch (e) { return null; }
+      }
+
+      function playTone(freq, duration = 0.1, type = 'sine', vol = 0.08, slideTo = null) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+      }
+
+      const sfx = {
+        move: () => playTone(220, 0.16, 'triangle', 0.075, 440),
+        block: () => {
+          playTone(170, 0.1, 'sawtooth', 0.065, 140);
+          setTimeout(() => playTone(150, 0.11, 'sawtooth', 0.055, 125), 75);
+        },
+        hop: () => playTone(580, 0.07, 'sine', 0.06, 920),
+        reveal: () => {
+          playTone(587, 0.09, 'triangle', 0.09);
+          setTimeout(() => playTone(880, 0.12, 'triangle', 0.09), 70);
+          setTimeout(() => playTone(1174, 0.18, 'sine', 0.09), 140);
+        },
+        depart: () => {
+          playTone(523, 0.09, 'triangle', 0.085);
+          setTimeout(() => playTone(659, 0.09, 'triangle', 0.085), 65);
+          setTimeout(() => playTone(784, 0.15, 'triangle', 0.095), 130);
+        },
+        win: () => {
+          [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.18, 'triangle', 0.1), i * 90));
+        },
+        lose: () => {
+          [310, 250, 190].forEach((f, i) => setTimeout(() => playTone(f, 0.2, 'sawtooth', 0.07), i * 115));
+        }
+      };
+
+      // =========================================================================
+      // 3. THREE.JS SCENE, LIGHTING & RESPONSIVE ORBIT CAMERA
+      // =========================================================================
+      let scene, camera, renderer, clock;
+      let worldGroup, vehiclesGroup, passengersGroup, particlesGroup, badgesGroup, emojisGroup;
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+
+      const DEFAULT_CAM = { theta: 0.0, phi: 0.68, radius: 33.0, target: new THREE.Vector3(0, 0, -2.5) };
+      const camState = {
+        theta: DEFAULT_CAM.theta, phi: DEFAULT_CAM.phi, radius: DEFAULT_CAM.radius,
+        targetTheta: DEFAULT_CAM.theta, targetPhi: DEFAULT_CAM.phi, targetRadius: DEFAULT_CAM.radius,
+        target: DEFAULT_CAM.target.clone()
+      };
+
+      function initThree() {
+        const container = document.getElementById('canvas-container');
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xbfe4ff);
+        scene.fog = new THREE.Fog(0xbfe4ff, 48, 110);
+
+        camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 170);
+        updateCameraImmediate();
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        container.appendChild(renderer.domElement);
+
+        clock = new THREE.Clock();
+
+        const hemiLight = new THREE.HemisphereLight(0xf0f9ff, 0x7cb342, 0.8);
+        hemiLight.position.set(0, 35, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.05);
+        dirLight.position.set(18, 34, 16);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.near = 5;
+        dirLight.shadow.camera.far = 90;
+        const d = 24;
+        dirLight.shadow.camera.left = -d;
+        dirLight.shadow.camera.right = d;
+        dirLight.shadow.camera.top = d;
+        dirLight.shadow.camera.bottom = -d;
+        dirLight.shadow.bias = -0.0005;
+        scene.add(dirLight);
+
+        worldGroup = new THREE.Group();
+        vehiclesGroup = new THREE.Group();
+        passengersGroup = new THREE.Group();
+        particlesGroup = new THREE.Group();
+        badgesGroup = new THREE.Group();
+        emojisGroup = new THREE.Group();
+
+        scene.add(worldGroup);
+        scene.add(vehiclesGroup);
+        scene.add(passengersGroup);
+        scene.add(particlesGroup);
+        scene.add(badgesGroup);
+        scene.add(emojisGroup);
+
+        buildEnvironment();
+        setupInputHandlers(renderer.domElement);
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+
+      function updateCameraImmediate() {
+        const aspect = window.innerWidth / window.innerHeight;
+        const responsiveBoost = aspect < 0.85 ? (0.85 - aspect) * 24 : 0;
+        const r = camState.radius + responsiveBoost;
+        const x = camState.target.x + r * Math.sin(camState.phi) * Math.sin(camState.theta);
+        const y = camState.target.y + r * Math.cos(camState.phi);
+        const z = camState.target.z + r * Math.sin(camState.phi) * Math.cos(camState.theta);
+        camera.position.set(x, y, z);
+        camera.lookAt(camState.target);
+      }
+
+      // =========================================================================
+      // 4. 3D TOY-CITY ENVIRONMENT, SEPARATED LANES & SERPENTINE PLAZA
+      // =========================================================================
+      function cellToWorld(r, c) {
+        return {
+          x: (c - (GRID_SIZE - 1) / 2) * CELL_SIZE,
+          z: (r - (GRID_SIZE - 1) / 2) * CELL_SIZE + LOT_OFFSET_Z
+        };
+      }
+
+      function createSlotNumberTexture(num) {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.font = '900 84px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(num), 64, 68);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createRoadRightArrowTexture() {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = 'rgba(255,255,255,0.38)';
+        ctx.beginPath();
+        ctx.moveTo(14, 22); ctx.lineTo(76, 22); ctx.lineTo(76, 8);
+        ctx.lineTo(116, 32); ctx.lineTo(76, 56); ctx.lineTo(76, 42); ctx.lineTo(14, 42);
+        ctx.closePath();
+        ctx.fill();
+        return new THREE.CanvasTexture(c);
+      }
+
+      function buildEnvironment() {
+        // Stylized Grass
+        const grass = new THREE.Mesh(
+          new THREE.PlaneGeometry(170, 170),
+          new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.95 })
+        );
+        grass.rotation.x = -Math.PI / 2;
+        grass.position.y = -0.16;
+        grass.receiveShadow = true;
+        worldGroup.add(grass);
+
+        // Main Asphalt Slab covering Perimeter Road, Entry Lane, Boarding Slots & Departure Lane
+        // Spans X: [-9.8, +9.8], Z: [-13.6, +13.2]
+        const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+        const mainRoad = new THREE.Mesh(new THREE.BoxGeometry(19.6, 0.16, 26.8), asphaltMat);
+        mainRoad.position.set(0, -0.08, -0.2);
+        mainRoad.receiveShadow = true;
+        worldGroup.add(mainRoad);
+
+        // Extended Eastbound Departure Highway (+X) along DEPART_LANE_Z = -12.0
+        const exitRoad = new THREE.Mesh(new THREE.BoxGeometry(34, 0.16, 3.4), asphaltMat);
+        exitRoad.position.set(24, -0.08, DEPART_LANE_Z);
+        exitRoad.receiveShadow = true;
+        worldGroup.add(exitRoad);
+
+        // Central 6x6 Parking Lot Slab (X: -5.55..+5.55, Z: -2.05..+9.05)
+        const lotW = GRID_SIZE * CELL_SIZE;
+        const lotSlab = new THREE.Mesh(
+          new THREE.BoxGeometry(lotW + 0.36, 0.18, lotW + 0.36),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 })
+        );
+        lotSlab.position.set(0, -0.04, LOT_OFFSET_Z);
+        lotSlab.receiveShadow = true;
+        worldGroup.add(lotSlab);
+
+        // Checkerboard Parking Tiles
+        const tileGeo = new THREE.PlaneGeometry(CELL_SIZE - 0.1, CELL_SIZE - 0.1);
+        const tileMatA = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 });
+        const tileMatB = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.85 });
+        for (let r = 0; r < GRID_SIZE; r++) {
+          for (let c = 0; c < GRID_SIZE; c++) {
+            const tile = new THREE.Mesh(tileGeo, (r + c) % 2 === 0 ? tileMatA : tileMatB);
+            tile.rotation.x = -Math.PI / 2;
+            const pos = cellToWorld(r, c);
+            tile.position.set(pos.x, 0.06, pos.z);
+            tile.receiveShadow = true;
+            worldGroup.add(tile);
+          }
+        }
+
+        // Road Markings: Entry Approach Lane (z = -3.6) & Departure Lane (z = -12.0)
+        const whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 });
+        for (let x = -7.2; x <= 7.2; x += 2.0) {
+          const dashEntry = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.11), whiteLineMat);
+          dashEntry.rotation.x = -Math.PI / 2;
+          dashEntry.position.set(x, 0.015, ENTRY_LANE_Z);
+          worldGroup.add(dashEntry);
+        }
+
+        // Departure Lane dashed line + subtle right-pointing road arrows
+        for (let x = -7.2; x <= 32; x += 2.2) {
+          const dashDep = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.12), whiteLineMat);
+          dashDep.rotation.x = -Math.PI / 2;
+          dashDep.position.set(x, 0.015, DEPART_LANE_Z + 1.35);
+          worldGroup.add(dashDep);
+        }
+        const rightArrowMat = new THREE.MeshBasicMaterial({ map: createRoadRightArrowTexture(), transparent: true });
+        for (let x = -5.5; x <= 20; x += 4.8) {
+          const arr = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.85), rightArrowMat);
+          arr.rotation.x = -Math.PI / 2;
+          arr.position.set(x, 0.018, DEPART_LANE_Z);
+          worldGroup.add(arr);
+        }
+
+        // Crosswalks on left & right perimeter roads
+        [-7.8, 7.8].forEach(cx => {
+          for (let i = -1; i <= 1; i++) {
+            const stripe = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.32), whiteLineMat);
+            stripe.rotation.x = -Math.PI / 2;
+            stripe.position.set(cx, 0.018, ENTRY_LANE_Z + i * 0.65);
+            worldGroup.add(stripe);
+          }
+        });
+
+        // 4 Numbered Boarding Slots (x = -4.8, -1.6, 1.6, 4.8; z = -8.2)
+        const slotLineMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+        SLOT_XS.forEach((sx, idx) => {
+          const leftL = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 3.6), slotLineMat);
+          leftL.rotation.x = -Math.PI / 2;
+          leftL.position.set(sx - 1.15, 0.02, SLOT_Z);
+          worldGroup.add(leftL);
+
+          const rightL = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 3.6), slotLineMat);
+          rightL.rotation.x = -Math.PI / 2;
+          rightL.position.set(sx + 1.15, 0.02, SLOT_Z);
+          worldGroup.add(rightL);
+
+          const pad = new THREE.Mesh(
+            new THREE.PlaneGeometry(2.05, 3.4),
+            new THREE.MeshBasicMaterial({ color: 0x475569 })
+          );
+          pad.rotation.x = -Math.PI / 2;
+          pad.position.set(sx, 0.012, SLOT_Z);
+          worldGroup.add(pad);
+
+          const numPlane = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.4, 1.4),
+            new THREE.MeshBasicMaterial({ map: createSlotNumberTexture(idx + 1), transparent: true })
+          );
+          numPlane.rotation.x = -Math.PI / 2;
+          numPlane.position.set(sx, 0.018, SLOT_Z);
+          worldGroup.add(numPlane);
+        });
+
+        // Elevated Passenger Plaza (North): z = -16.8 to -13.6
+        const plazaMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.75 });
+        const curbMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7 });
+        const plaza = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.36, 3.6), plazaMat);
+        plaza.position.set(0, 0.1, -15.3);
+        plaza.receiveShadow = true;
+        plaza.castShadow = true;
+        worldGroup.add(plaza);
+
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.38, 0.24), curbMat);
+        curb.position.set(0, 0.11, -13.6);
+        curb.receiveShadow = true;
+        worldGroup.add(curb);
+
+        // Serpentine Metal Queue Railings between the 4 rows
+        const postGeo = new THREE.CylinderGeometry(0.045, 0.055, 0.58, 8);
+        const postMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.4 });
+        const railMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.25 });
+        [-14.42, -15.15, -15.88].forEach((rz, rIdx) => {
+          const xStart = rIdx % 2 === 0 ? -5.6 : -4.4;
+          const xEnd = rIdx % 2 === 0 ? 4.4 : 5.6;
+          const len = xEnd - xStart;
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.06), railMat);
+          bar.position.set((xStart + xEnd) / 2, 0.72, rz);
+          worldGroup.add(bar);
+
+          for (let px = xStart; px <= xEnd + 0.05; px += len / 4) {
+            const post = new THREE.Mesh(postGeo, postMat);
+            post.position.set(px, 0.55, rz);
+            worldGroup.add(post);
+          }
+        });
+
+        // Low-Poly Trees & Street Lamps
+        const treeCoords = [
+          [-12.2, -15.2], [-12.5, -7.2], [-12.2, 2.5], [-12.0, 11.2],
+          [12.2, -15.2], [12.5, 2.0], [12.0, 11.0],
+          [-6.8, 14.8], [0.0, 15.0], [6.8, 14.8]
+        ];
+        treeCoords.forEach(([tx, tz], idx) => worldGroup.add(createStylizedTree(tx, tz, 0.82 + (idx % 3) * 0.15)));
+        [-7.5, 7.5].forEach(lx => worldGroup.add(createStreetLamp(lx, -14.0)));
+      }
+
+      function createStylizedTree(x, z, scale = 1) {
+        const g = new THREE.Group();
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.2, 0.3, 1.35, 7),
+          new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9 })
+        );
+        trunk.position.y = 0.68;
+        trunk.castShadow = true;
+        g.add(trunk);
+
+        const cone1 = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(1.1, 0),
+          new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.75 })
+        );
+        cone1.position.y = 1.85;
+        cone1.castShadow = true;
+        g.add(cone1);
+
+        const cone2 = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.8, 0),
+          new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.75 })
+        );
+        cone2.position.set(0.14, 2.65, 0.1);
+        cone2.castShadow = true;
+        g.add(cone2);
+
+        g.position.set(x, -0.1, z);
+        g.scale.setScalar(scale);
+        return g;
+      }
+
+      function createStreetLamp(x, z) {
+        const g = new THREE.Group();
+        const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.45, roughness: 0.5 });
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.1, 3.2, 8), poleMat);
+        pole.position.y = 1.6;
+        pole.castShadow = true;
+        g.add(pole);
+
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), new THREE.MeshBasicMaterial({ color: 0xfef9c3 }));
+        bulb.position.set(0, 3.18, 0.3);
+        g.add(bulb);
+
+        g.position.set(x, 0.28, z);
+        return g;
+      }
+
+      // =========================================================================
+      // 5. VEHICLE, MYSTERY CAR, PASSENGER & ANGRY EMOJI BUILDERS
+      // =========================================================================
+      const arrowTex = new THREE.CanvasTexture((function () {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = 'rgba(0,0,0,0.35)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(64, 112); ctx.lineTo(106, 62); ctx.lineTo(80, 62);
+        ctx.lineTo(80, 18); ctx.lineTo(48, 18); ctx.lineTo(48, 62); ctx.lineTo(22, 62);
+        ctx.closePath();
+        ctx.fill();
+        return c;
+      })());
+
+      const mysteryTex = new THREE.CanvasTexture((function () {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '900 96px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(251, 191, 36, 0.85)';
+        ctx.shadowBlur = 12;
+        ctx.fillText('?', 64, 68);
+        return c;
+      })());
+
+      const EMOJI_TEXTURES = ['😠', '💢', '😤'].map(emoji => {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.font = '86px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(emoji, 64, 68);
+        return new THREE.CanvasTexture(c);
+      });
+
+      function createVehicleMesh(car) {
+        const group = new THREE.Group();
+        const isBus = car.len === 3;
+        // Compact, well-proportioned lengths so turning & spacing are crisp and never clip
+        const length = isBus ? 3.2 : 2.2;
+        const width = 1.15;
+        const bodyH = isBus ? 1.15 : 0.96;
+
+        const displayHex = car.isMystery ? MYSTERY_COLOR : COLOR_HEX[car.color].main;
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: displayHex,
+          roughness: car.isMystery ? 0.35 : 0.28,
+          metalness: car.isMystery ? 0.45 : 0.12
+        });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.12, metalness: 0.35 });
+        const bumperMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(width, bodyH, length), bodyMat);
+        chassis.position.y = 0.24 + bodyH / 2;
+        chassis.castShadow = true;
+        chassis.receiveShadow = true;
+        chassis.userData.carId = car.id;
+        group.add(chassis);
+
+        // Rounded-style white roof cap
+        const roof = new THREE.Mesh(
+          new THREE.BoxGeometry(width - 0.12, 0.15, length - 0.18),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })
+        );
+        roof.position.y = 0.24 + bodyH + 0.05;
+        roof.castShadow = true;
+        roof.userData.carId = car.id;
+        group.add(roof);
+
+        // Direction Arrow on roof
+        const arrowPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.75, 0.75),
+          new THREE.MeshBasicMaterial({ map: arrowTex, transparent: true })
+        );
+        arrowPlane.rotation.x = -Math.PI / 2;
+        arrowPlane.position.set(0, 0.24 + bodyH + 0.135, isBus ? 0.65 : 0.35);
+        arrowPlane.userData.carId = car.id;
+        group.add(arrowPlane);
+
+        // Mystery '?' badges (on roof & sides)
+        const mysteryMeshes = [];
+        const mRoof = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.9, 0.9),
+          new THREE.MeshBasicMaterial({ map: mysteryTex, transparent: true })
+        );
+        mRoof.rotation.x = -Math.PI / 2;
+        mRoof.position.set(0, 0.24 + bodyH + 0.14, isBus ? -0.55 : -0.4);
+        mRoof.visible = car.isMystery;
+        group.add(mRoof);
+        mysteryMeshes.push(mRoof);
+
+        [-1, 1].forEach(side => {
+          const mSide = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.7, 0.7),
+            new THREE.MeshBasicMaterial({ map: mysteryTex, transparent: true })
+          );
+          mSide.position.set(side * (width / 2 + 0.04), 0.24 + bodyH * 0.48, 0);
+          mSide.rotation.y = side * Math.PI / 2;
+          mSide.visible = car.isMystery;
+          group.add(mSide);
+          mysteryMeshes.push(mSide);
+        });
+
+        // Front Windshield & Side Windows
+        const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(width - 0.16, bodyH * 0.44, 0.07), glassMat);
+        frontGlass.position.set(0, 0.24 + bodyH * 0.65, length / 2 + 0.01);
+        group.add(frontGlass);
+
+        const sideGlassL = new THREE.Mesh(new THREE.BoxGeometry(0.05, bodyH * 0.38, length - 0.42), glassMat);
+        sideGlassL.position.set(-width / 2 - 0.01, 0.24 + bodyH * 0.65, -0.04);
+        group.add(sideGlassL);
+        const sideGlassR = sideGlassL.clone();
+        sideGlassR.position.x = width / 2 + 0.01;
+        group.add(sideGlassR);
+
+        // Bumpers
+        const fBumper = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.16, 0.12), bumperMat);
+        fBumper.position.set(0, 0.28, length / 2 + 0.03);
+        group.add(fBumper);
+        const rBumper = fBumper.clone();
+        rBumper.position.z = -length / 2 - 0.03;
+        group.add(rBumper);
+
+        // Headlights
+        const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+        [-width * 0.32, width * 0.32].forEach(hx => {
+          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.07), hlMat);
+          hl.position.set(hx, 0.48, length / 2 + 0.025);
+          group.add(hl);
+        });
+
+        // Emissive Brake Taillights (glow bright red when braking!)
+        const tlMat = new THREE.MeshStandardMaterial({
+          color: 0x9f1239,
+          emissive: 0x000000,
+          emissiveIntensity: 1.5,
+          roughness: 0.3
+        });
+        [-width * 0.32, width * 0.32].forEach(tx => {
+          const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), tlMat);
+          tl.position.set(tx, 0.48, -length / 2 - 0.025);
+          group.add(tl);
+        });
+
+        // 4 Rotating Wheels
+        const wheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
+        wheelGeo.rotateZ(Math.PI / 2);
+        const wheelZ = length * 0.32;
+        const wheels = [];
+        [[-width / 2 - 0.03, wheelZ], [width / 2 + 0.03, wheelZ], [-width / 2 - 0.03, -wheelZ], [width / 2 + 0.03, -wheelZ]].forEach(([wx, wz]) => {
+          const wheel = new THREE.Mesh(wheelGeo, darkMat);
+          wheel.position.set(wx, 0.24, wz);
+          wheel.castShadow = true;
+          group.add(wheel);
+          wheels.push(wheel);
+        });
+
+        group.userData.carId = car.id;
+        group.userData.bodyMat = bodyMat;
+        group.userData.tlMat = tlMat;
+        group.userData.mysteryMeshes = mysteryMeshes;
+        group.userData.wheels = wheels;
+        group.userData.length = length;
+        group.userData.width = width;
+        return group;
+      }
+
+      // Shared Passenger Geometries for 52+ dense 3D passengers
+      const PAX_BODY_GEO = new THREE.CylinderGeometry(0.14, 0.2, 0.48, 8);
+      const PAX_HEAD_GEO = new THREE.SphereGeometry(0.16, 10, 10);
+      const PAX_CAP_GEO = new THREE.CylinderGeometry(0.13, 0.17, 0.1, 8);
+      const PAX_HEAD_MAT = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 });
+      const PAX_COLOR_MATS = {};
+      COLORS.forEach(c => {
+        PAX_COLOR_MATS[c] = new THREE.MeshStandardMaterial({ color: COLOR_HEX[c].main, roughness: 0.4 });
+      });
+
+      function createPassengerMesh(color) {
+        const g = new THREE.Group();
+        const mat = PAX_COLOR_MATS[color];
+        const body = new THREE.Mesh(PAX_BODY_GEO, mat);
+        body.position.y = 0.24;
+        body.castShadow = true;
+        g.add(body);
+
+        const head = new THREE.Mesh(PAX_HEAD_GEO, PAX_HEAD_MAT);
+        head.position.y = 0.62;
+        head.castShadow = true;
+        g.add(head);
+
+        const cap = new THREE.Mesh(PAX_CAP_GEO, mat);
+        cap.position.y = 0.76;
+        g.add(cap);
+
+        g.userData.color = color;
+        g.userData.angryTimer = 0;
+        return g;
+      }
+
+      function createCapacitySprite(loaded, cap, colorCss) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256; canvas.height = 96;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'rgba(255,255,255,0.95)';
+        ctx.beginPath();
+        ctx.roundRect(10, 12, 236, 72, 24);
+        ctx.fill();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = colorCss;
+        ctx.stroke();
+
+        const dotR = 11, gap = 30, startX = 128 - ((cap - 1) * gap) / 2;
+        for (let i = 0; i < cap; i++) {
+          ctx.beginPath();
+          ctx.arc(startX + i * gap, 48, dotR, 0, Math.PI * 2);
+          ctx.fillStyle = i < loaded ? colorCss : '#e2e8f0';
+          ctx.fill();
+        }
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: new THREE.CanvasTexture(canvas), transparent: true, depthTest: false
+        }));
+        sprite.scale.set(2.0, 0.74, 1);
+        return sprite;
+      }
+
+      // =========================================================================
+      // 6. GAME STATE & 100% SOLVABLE LEVEL GENERATOR (WITH MYSTERY CARS)
+      // =========================================================================
+      let level = 1;
+      let cars = [];
+      let queue = [];
+      let slots = new Array(SLOT_COUNT).fill(null);
+      let gameOver = false;
+      let nextDispatchId = 1;
+
+      let movingVehicles = [];   // All active moving vehicles ('ENTERING' and 'DEPARTING')
+      let shakeAnims = [];
+      let revealAnims = [];
+      let hoppingAnims = [];
+      let particles = [];
+      let angryEmojis = [];
+      let queueMeshes = [];
+      let boardingCooldown = 0;
+      let timeSinceLastBoard = 0;
+      let emojiSpawnCooldown = 1.5;
+
+      function getCarCells(car) {
+        const cells = [];
+        for (let i = 0; i < car.len; i++) {
+          const r = car.dir === 'U' || car.dir === 'D' ? car.r + i : car.r;
+          const c = car.dir === 'L' || car.dir === 'R' ? car.c + i : car.c;
+          cells.push([r, c]);
+        }
+        return cells;
+      }
+
+      function getCarWorldCenter(car) {
+        const cells = getCarCells(car);
+        let sx = 0, sz = 0;
+        cells.forEach(([r, c]) => { const p = cellToWorld(r, c); sx += p.x; sz += p.z; });
+        return new THREE.Vector3(sx / cells.length, 0.06, sz / cells.length);
+      }
+
+      function isPathClear(car, carList) {
+        const occupied = new Set();
+        for (const other of carList) {
+          if (other.id === car.id) continue;
+          for (const [r, c] of getCarCells(other)) occupied.add(`${r},${c}`);
+        }
+        if (car.dir === 'U') { for (let r = car.r - 1; r >= 0; r--) if (occupied.has(`${r},${car.c}`)) return false; }
+        else if (car.dir === 'D') { for (let r = car.r + car.len; r < GRID_SIZE; r++) if (occupied.has(`${r},${car.c}`)) return false; }
+        else if (car.dir === 'L') { for (let c = car.c - 1; c >= 0; c--) if (occupied.has(`${car.r},${c}`)) return false; }
+        else if (car.dir === 'R') { for (let c = car.c + car.len; c < GRID_SIZE; c++) if (occupied.has(`${car.r},${c}`)) return false; }
+        return true;
+      }
+
+      function simulateAllClear(carList) {
+        const remaining = [...carList];
+        const order = [];
+        let progress = true;
+        while (remaining.length > 0 && progress) {
+          progress = false;
+          const movable = [];
+          for (let i = 0; i < remaining.length; i++) {
+            if (isPathClear(remaining[i], remaining)) movable.push(i);
+          }
+          if (movable.length > 0) {
+            const pick = movable[Math.floor(Math.random() * movable.length)];
+            order.push(remaining[pick]);
+            remaining.splice(pick, 1);
+            progress = true;
+          }
+        }
+        return remaining.length === 0 ? order : null;
+      }
+
+      function generateLevel(lvl) {
+        const colorCount = Math.min(COLORS.length, lvl === 1 ? 3 : lvl === 2 ? 4 : 5);
+        const targetCars = Math.min(14, 7 + lvl * 2);
+        const palette = COLORS.slice(0, colorCount);
+
+        let bestCars = [], bestOrder = [];
+        for (let attempt = 0; attempt < 25; attempt++) {
+          const placed = [];
+          const grid = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(false));
+          let idCounter = 1;
+
+          for (let tries = 0; tries < 240 && placed.length < targetCars; tries++) {
+            const len = Math.random() < 0.65 ? 2 : 3;
+            const dirs = ['U', 'D', 'L', 'R'];
+            const dir = dirs[Math.floor(Math.random() * dirs.length)];
+            const isVert = dir === 'U' || dir === 'D';
+            const r = Math.floor(Math.random() * (isVert ? GRID_SIZE - len + 1 : GRID_SIZE));
+            const c = Math.floor(Math.random() * (isVert ? GRID_SIZE : GRID_SIZE - len + 1));
+
+            const candidate = {
+              id: idCounter, r, c, len, dir,
+              color: palette[Math.floor(Math.random() * palette.length)],
+              cap: len === 2 ? 4 : 6,
+              isMystery: false
+            };
+
+            const cells = getCarCells(candidate);
+            if (cells.some(([cr, cc]) => grid[cr][cc])) continue;
+
+            placed.push(candidate);
+            const order = simulateAllClear(placed);
+            if (order) {
+              cells.forEach(([cr, cc]) => (grid[cr][cc] = true));
+              idCounter++;
+              if (placed.length > bestCars.length) {
+                bestCars = placed.map(x => ({ ...x }));
+                bestOrder = order.map(x => ({ ...x }));
+              }
+            } else {
+              placed.pop();
+            }
+          }
+          if (bestCars.length >= targetCars) break;
+        }
+
+        // Assign Mystery Cars only among initially blocked cars
+        const blockedCars = bestCars.filter(c => !isPathClear(c, bestCars));
+        const mysteryTarget = lvl === 1 ? Math.min(2, blockedCars.length) : Math.min(4, 1 + lvl, blockedCars.length);
+        for (let i = 0; i < mysteryTarget; i++) {
+          const idx = Math.floor(Math.random() * blockedCars.length);
+          blockedCars[idx].isMystery = true;
+          blockedCars.splice(idx, 1);
+        }
+
+        // Build solvable passenger queue in small shuffled batches
+        const generatedQueue = [];
+        const batchSize = 2;
+        for (let i = 0; i < bestOrder.length; i += batchSize) {
+          const batch = bestOrder.slice(i, i + batchSize);
+          const sub = [];
+          batch.forEach(car => { for (let k = 0; k < car.cap; k++) sub.push(car.color); });
+          for (let j = sub.length - 1; j > 0; j--) {
+            const rand = Math.floor(Math.random() * (j + 1));
+            [sub[j], sub[rand]] = [sub[rand], sub[j]];
+          }
+          generatedQueue.push(...sub);
+        }
+
+        return { cars: bestCars, queue: generatedQueue };
+      }
+
+      // =========================================================================
+      // 7. START LEVEL & MYSTERY REVEAL
+      // =========================================================================
+      function clearGroup(g) { while (g.children.length > 0) g.remove(g.children[0]); }
+
+      function startLevel(lvl) {
+        level = lvl;
+        gameOver = false;
+        nextDispatchId = 1;
+        slots = new Array(SLOT_COUNT).fill(null);
+        movingVehicles = [];
+        shakeAnims = [];
+        revealAnims = [];
+        hoppingAnims = [];
+        particles = [];
+        angryEmojis = [];
+        queueMeshes = [];
+        boardingCooldown = 0.2;
+        timeSinceLastBoard = 0;
+
+        clearGroup(vehiclesGroup);
+        clearGroup(passengersGroup);
+        clearGroup(particlesGroup);
+        clearGroup(badgesGroup);
+        clearGroup(emojisGroup);
+
+        const data = generateLevel(lvl);
+        cars = data.cars;
+        queue = data.queue;
+
+        cars.forEach(car => {
+          const mesh = createVehicleMesh(car);
+          mesh.position.copy(getCarWorldCenter(car));
+          mesh.rotation.y = DIR_YAW[car.dir];
+          car.mesh = mesh;
+          vehiclesGroup.add(mesh);
+        });
+
+        // Populate dense 4-row serpentine crowd
+        const visCount = Math.min(queue.length, MAX_VISIBLE_PASSENGERS);
+        for (let i = 0; i < visCount; i++) {
+          const pMesh = createPassengerMesh(queue[i]);
+          pMesh.position.copy(SERPENTINE_POSITIONS[i]);
+          pMesh.userData.targetPos = SERPENTINE_POSITIONS[i].clone();
+          pMesh.userData.bobPhase = i * 0.55;
+          passengersGroup.add(pMesh);
+          queueMeshes.push(pMesh);
+        }
+
+        hideModal();
+        updateHUD();
+      }
+
+      function updateHUD() {
+        document.getElementById('level-label').textContent = `第 ${level} 關`;
+        document.getElementById('passengers-count').textContent = queue.length;
+        document.getElementById('buses-count').textContent = cars.length;
+      }
+
+      function checkMysteryReveals() {
+        cars.forEach(car => {
+          if (car.isMystery && isPathClear(car, cars)) {
+            car.isMystery = false;
+            sfx.reveal();
+            car.mesh.userData.bodyMat.color.setHex(COLOR_HEX[car.color].main);
+            car.mesh.userData.bodyMat.roughness = 0.28;
+            car.mesh.userData.bodyMat.metalness = 0.12;
+            car.mesh.userData.mysteryMeshes.forEach(m => { m.visible = false; });
+            spawnParticles(car.mesh.position, 0xfbbf24, COLOR_HEX[car.color].main, 18);
+            revealAnims.push({ mesh: car.mesh, originY: car.mesh.position.y, elapsed: 0, duration: 0.42 });
+          }
+        });
+      }
+
+      // =========================================================================
+      // 8. MATHEMATICALLY DEADLOCK-FREE RIGHT-OF-WAY & TRAFFIC ENGINE
+      // =========================================================================
+      function onVehicleClicked(carId) {
+        if (gameOver) return;
+        const car = cars.find(c => c.id === carId);
+        if (!car) return;
+
+        if (!isPathClear(car, cars)) {
+          sfx.block();
+          triggerBlockedShake(car);
+          return;
+        }
+
+        const slotIdx = slots.findIndex(s => s === null);
+        if (slotIdx === -1) {
+          sfx.block();
+          triggerBlockedShake(car);
+          return;
+        }
+
+        // Dispatch immediately with monotonically increasing dispatchId!
+        sfx.move();
+        cars = cars.filter(c => c.id !== car.id);
+        checkMysteryReveals();
+
+        const slotEntry = { car, slotIdx, loaded: 0, state: 'driving', badge: null };
+        slots[slotIdx] = slotEntry;
+        updateHUD();
+
+        const startPos = car.mesh.position.clone();
+        const slotX = SLOT_XS[slotIdx];
+        const waypoints = [startPos];
+
+        if (car.dir === 'U') {
+          waypoints.push(new THREE.Vector3(startPos.x, 0.06, ENTRY_LANE_Z));
+          waypoints.push(new THREE.Vector3(slotX, 0.06, ENTRY_LANE_Z));
+        } else if (car.dir === 'L') {
+          waypoints.push(new THREE.Vector3(ROAD_LEFT_X, 0.06, startPos.z));
+          waypoints.push(new THREE.Vector3(ROAD_LEFT_X, 0.06, ENTRY_LANE_Z));
+          waypoints.push(new THREE.Vector3(slotX, 0.06, ENTRY_LANE_Z));
+        } else if (car.dir === 'R') {
+          waypoints.push(new THREE.Vector3(ROAD_RIGHT_X, 0.06, startPos.z));
+          waypoints.push(new THREE.Vector3(ROAD_RIGHT_X, 0.06, ENTRY_LANE_Z));
+          waypoints.push(new THREE.Vector3(slotX, 0.06, ENTRY_LANE_Z));
+        } else if (car.dir === 'D') {
+          const sideX = startPos.x < 0 ? ROAD_LEFT_X : ROAD_RIGHT_X;
+          waypoints.push(new THREE.Vector3(startPos.x, 0.06, ROAD_BOTTOM_Z));
+          waypoints.push(new THREE.Vector3(sideX, 0.06, ROAD_BOTTOM_Z));
+          waypoints.push(new THREE.Vector3(sideX, 0.06, ENTRY_LANE_Z));
+          waypoints.push(new THREE.Vector3(slotX, 0.06, ENTRY_LANE_Z));
+        }
+        // Final leg: straight North from ENTRY_LANE_Z into SLOT_Z
+        waypoints.push(new THREE.Vector3(slotX, 0.06, SLOT_Z));
+
+        movingVehicles.push({
+          id: car.id,
+          dispatchId: nextDispatchId++,
+          type: 'ENTERING',
+          slotIdx,
+          mesh: car.mesh,
+          waypoints,
+          segIdx: 0,
+          maxSpeed: 18.0,
+          curSpeed: 4.5,
+          fwdDir: new THREE.Vector3(0, 0, -1),
+          onArrive: () => {
+            slotEntry.state = 'parked';
+            car.mesh.rotation.y = Math.PI; // Nose facing North (-Z) toward passengers
+            car.mesh.userData.tlMat.emissive.setHex(0x000000);
+            updateSlotBadge(slotEntry);
+            checkWinOrLose();
+          }
+        });
+      }
+
+      /**
+       * Strict Priority & Mathematically Deadlock-Free Yielding Check:
+       * - Tier 1 (DEPARTING): NEVER yields to ENTERING. Only yields to another DEPARTING bus
+       *   strictly closer to the Eastbound exit (higher X or already merged on DEPART_LANE_Z).
+       * - Tier 2 (ENTERING): Waits at ENTRY_LANE_Z if a previous bus is still clearing its
+       *   assigned slot (z >= DEPART_CLEAR_Z). Among ENTERING buses, checks oriented forward cone;
+       *   if following same direction, yields to ahead bus; if crossing/converging, LOWER dispatchId
+       *   has absolute right-of-way (total ordering -> 0% deadlock!).
+       */
+      function shouldVehicleBrake(v, fwdDir) {
+        const myPos = v.mesh.position;
+        const myHalfL = (v.mesh.userData.length || 2.6) * 0.5;
+        const margin = 0.85;
+
+        if (v.type === 'DEPARTING') {
+          // Tier 1: Only check other DEPARTING buses strictly closer to the exit
+          const onLane = myPos.z <= DEPART_LANE_Z + 0.6;
+          for (let i = 0; i < movingVehicles.length; i++) {
+            const other = movingVehicles[i];
+            if (other.id === v.id || other.type !== 'DEPARTING') continue;
+
+            const otherPos = other.mesh.position;
+            const otherHalfL = (other.mesh.userData.length || 2.6) * 0.5;
+            const safetyDist = myHalfL + otherHalfL + margin;
+            const otherOnLane = otherPos.z <= DEPART_LANE_Z + 0.6;
+
+            if (onLane) {
+              // Both on Eastbound DEPART_LANE_Z: only yield if other is strictly ahead (higher X)
+              if (otherOnLane && otherPos.x > myPos.x && (otherPos.x - myPos.x) < safetyDist) {
+                return true;
+              }
+            } else {
+              // I am pulling North out of my slot toward DEPART_LANE_Z:
+              // Yield if another departing bus is already on the lane approaching/passing my X
+              if (otherOnLane && otherPos.x > myPos.x - safetyDist && otherPos.x < myPos.x + safetyDist * 0.85) {
+                return true;
+              }
+            }
+          }
+          return false;
+        }
+
+        // Tier 2: ENTERING bus
+        // 1. If about to turn North into our assigned slot (final segment), wait smoothly at ENTRY_LANE_Z
+        //    until any previous DEPARTING bus from this same slot has cleared z < DEPART_CLEAR_Z (-10.6)
+        const isFinalSlotApproach = (v.segIdx === v.waypoints.length - 2);
+        if (isFinalSlotApproach && myPos.z >= ENTRY_LANE_Z - 1.2) {
+          for (let i = 0; i < movingVehicles.length; i++) {
+            const other = movingVehicles[i];
+            if (other.type === 'DEPARTING' && other.slotIdx === v.slotIdx && other.mesh.position.z >= DEPART_CLEAR_Z) {
+              return true;
+            }
+          }
+        }
+
+        // 2. Check other ENTERING buses in forward safety cone
+        for (let i = 0; i < movingVehicles.length; i++) {
+          const other = movingVehicles[i];
+          if (other.id === v.id || other.type !== 'ENTERING') continue;
+
+          const toOther = new THREE.Vector3().subVectors(other.mesh.position, myPos);
+          toOther.y = 0;
+          const dist = toOther.length();
+          if (dist < 0.001) continue;
+
+          const otherHalfL = (other.mesh.userData.length || 2.6) * 0.5;
+          const safetyDist = myHalfL + otherHalfL + margin;
+
+          if (dist < safetyDist) {
+            const dirToOther = toOther.clone().divideScalar(dist);
+            const forwardDot = fwdDir.dot(dirToOther);
+
+            // Only care if other bus is in our forward cone
+            if (forwardDot > 0.32) {
+              const sameDirDot = fwdDir.dot(other.fwdDir);
+              if (sameDirDot > 0.55) {
+                // Following in same lane/direction: always brake for the bus ahead
+                return true;
+              } else {
+                // Crossing or converging paths: LOWER dispatchId has absolute right-of-way!
+                if (v.dispatchId > other.dispatchId) {
+                  return true;
+                }
+              }
+            }
+          }
+        }
+
+        return false;
+      }
+
+      function triggerBlockedShake(car) {
+        if (shakeAnims.some(a => a.car.id === car.id)) return;
+        const dirVec = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), DIR_YAW[car.dir]);
+        shakeAnims.push({ car, origin: car.mesh.position.clone(), dirVec, elapsed: 0, duration: 0.32 });
+      }
+
+      function updateSlotBadge(slotEntry) {
+        if (slotEntry.badge) badgesGroup.remove(slotEntry.badge);
+        const sprite = createCapacitySprite(slotEntry.loaded, slotEntry.car.cap, COLOR_HEX[slotEntry.car.color].css);
+        sprite.position.set(SLOT_XS[slotEntry.slotIdx], 2.35, SLOT_Z);
+        badgesGroup.add(sprite);
+        slotEntry.badge = sprite;
+      }
+
+      function spawnParticles(pos, colorA, colorB, count = 16) {
+        const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+        for (let i = 0; i < count; i++) {
+          const p = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? colorA : colorB }));
+          p.position.set(pos.x, pos.y + 1.15, pos.z);
+          const angle = Math.random() * Math.PI * 2;
+          const spd = 2.4 + Math.random() * 3.4;
+          particles.push({
+            mesh: p,
+            vel: new THREE.Vector3(Math.cos(angle) * spd, 4.2 + Math.random() * 3.2, Math.sin(angle) * spd),
+            life: 0.7 + Math.random() * 0.25
+          });
+          particlesGroup.add(p);
+        }
+      }
+
+      function spawnAngryEmoji() {
+        if (queueMeshes.length === 0) return;
+        const poolLen = Math.min(22, queueMeshes.length);
+        const targetPax = queueMeshes[Math.floor(Math.random() * poolLen)];
+        targetPax.userData.angryTimer = 0.9;
+
+        const tex = EMOJI_TEXTURES[Math.floor(Math.random() * EMOJI_TEXTURES.length)];
+        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 1, depthTest: false });
+        const sprite = new THREE.Sprite(mat);
+        sprite.scale.set(0.9, 0.9, 1);
+        sprite.position.set(targetPax.position.x, targetPax.position.y + 1.25, targetPax.position.z);
+        emojisGroup.add(sprite);
+
+        angryEmojis.push({ sprite, mat, pax: targetPax, elapsed: 0, duration: 1.25 });
+      }
+
+      function processBoarding(dt) {
+        if (gameOver) return;
+        boardingCooldown -= dt;
+        timeSinceLastBoard += dt;
+
+        if (boardingCooldown > 0 || queue.length === 0) return;
+
+        const frontColor = queue[0];
+        const slotEntry = slots.find(s => s && s.state === 'parked' && s.car.color === frontColor && s.loaded < s.car.cap);
+        if (!slotEntry) return;
+
+        // Board front passenger!
+        boardingCooldown = 0.16;
+        timeSinceLastBoard = 0;
+        queue.shift();
+        slotEntry.loaded++;
+        sfx.hop();
+        updateHUD();
+        updateSlotBadge(slotEntry);
+
+        const hoppingMesh = queueMeshes.shift();
+        if (hoppingMesh) {
+          hoppingAnims.push({
+            mesh: hoppingMesh,
+            start: hoppingMesh.position.clone(),
+            end: new THREE.Vector3(SLOT_XS[slotEntry.slotIdx], 0.65, SLOT_Z),
+            t: 0,
+            duration: 0.25
+          });
+        }
+
+        // Refill back of visible serpentine queue if more passengers remain
+        if (queue.length >= MAX_VISIBLE_PASSENGERS) {
+          const newColor = queue[MAX_VISIBLE_PASSENGERS - 1];
+          const pMesh = createPassengerMesh(newColor);
+          const backPos = SERPENTINE_POSITIONS[MAX_VISIBLE_PASSENGERS - 1];
+          pMesh.position.copy(backPos).add(new THREE.Vector3(0, 0, -0.7));
+          pMesh.userData.bobPhase = Math.random() * 6;
+          passengersGroup.add(pMesh);
+          queueMeshes.push(pMesh);
+        }
+        queueMeshes.forEach((m, idx) => {
+          m.userData.targetPos = SERPENTINE_POSITIONS[idx];
+        });
+
+        // Bus is FULL -> IMMEDIATELY free slot reference & depart via Northbound -> Eastbound DEPART_LANE_Z!
+        if (slotEntry.loaded >= slotEntry.car.cap) {
+          const departingCar = slotEntry.car;
+          const sx = SLOT_XS[slotEntry.slotIdx];
+
+          if (slotEntry.badge) {
+            badgesGroup.remove(slotEntry.badge);
+            slotEntry.badge = null;
+          }
+
+          // Free slot immediately so player can dispatch a new bus right away!
+          slots[slotEntry.slotIdx] = null;
+          sfx.depart();
+          spawnParticles(departingCar.mesh.position, COLOR_HEX[departingCar.color].main, 0xfef08a, 18);
+
+          const departWaypoints = [
+            departingCar.mesh.position.clone(),
+            new THREE.Vector3(sx, 0.06, DEPART_LANE_Z),
+            new THREE.Vector3(EXIT_OFFSCREEN_X, 0.06, DEPART_LANE_Z)
+          ];
+
+          movingVehicles.push({
+            id: departingCar.id,
+            dispatchId: nextDispatchId++,
+            type: 'DEPARTING',
+            slotIdx: slotEntry.slotIdx,
+            mesh: departingCar.mesh,
+            waypoints: departWaypoints,
+            segIdx: 0,
+            maxSpeed: 21.0,
+            curSpeed: 6.5,
+            fwdDir: new THREE.Vector3(0, 0, -1),
+            onArrive: () => {
+              vehiclesGroup.remove(departingCar.mesh);
+              checkWinOrLose();
+            }
+          });
+
+          checkWinOrLose();
+        }
+      }
+
+      function checkWinOrLose() {
+        if (gameOver) return;
+
+        // Win: queue empty, lot empty, all slots empty
+        if (queue.length === 0 && cars.length === 0 && slots.every(s => s === null)) {
+          gameOver = true;
+          sfx.win();
+          showModal('🎉', `第 ${level} 關過關！`, '太神啦！所有乘客都順利搭上巴士出發，交通完全順暢！', [
+            { text: '下一關 ➔', primary: true, onClick: () => startLevel(level + 1) }
+          ]);
+          return;
+        }
+
+        // Game Over only when all 4 slots are occupied & parked, none can board front passenger,
+        // and no hopping boarding animation is in flight
+        const allParked = slots.every(s => s && s.state === 'parked');
+        if (allParked && queue.length > 0 && hoppingAnims.length === 0) {
+          const frontColor = queue[0];
+          const canBoard = slots.some(s => s.car.color === frontColor && s.loaded < s.car.cap);
+          if (!canBoard) {
+            gameOver = true;
+            sfx.lose();
+            showModal('💥', '候車格滿載！', '4 個候車停車格都滿了，而且沒有對應顏色的巴士能載最前面的乘客！', [
+              { text: '🔄 重新挑戰', primary: true, onClick: () => startLevel(level) }
+            ]);
+          }
+        }
+      }
+
+      // =========================================================================
+      // 9. POINTER INPUT (CLICK RAYCAST + ORBIT + ZOOM)
+      // =========================================================================
+      function setupInputHandlers(dom) {
+        let isDown = false, lastX = 0, lastY = 0, movedDist = 0;
+
+        dom.addEventListener('pointerdown', (e) => {
+          isDown = true; lastX = e.clientX; lastY = e.clientY; movedDist = 0;
+        });
+
+        dom.addEventListener('pointermove', (e) => {
+          if (!isDown) return;
+          const dx = e.clientX - lastX, dy = e.clientY - lastY;
+          movedDist += Math.hypot(dx, dy);
+          lastX = e.clientX; lastY = e.clientY;
+          if (movedDist > 6) {
+            camState.targetTheta = Math.max(-0.85, Math.min(0.85, camState.targetTheta - dx * 0.0055));
+            camState.targetPhi = Math.max(0.42, Math.min(1.12, camState.targetPhi - dy * 0.0045));
+          }
+        });
+
+        dom.addEventListener('pointerup', (e) => {
+          if (!isDown) return;
+          isDown = false;
+          if (movedDist < 10) {
+            const rect = dom.getBoundingClientRect();
+            pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(pointerNDC, camera);
+
+            const hits = raycaster.intersectObjects(vehiclesGroup.children, true);
+            if (hits.length > 0) {
+              let obj = hits[0].object;
+              while (obj && obj.userData.carId === undefined) obj = obj.parent;
+              if (obj && obj.userData.carId !== undefined) onVehicleClicked(obj.userData.carId);
+            }
+          }
+        });
+
+        dom.addEventListener('pointercancel', () => { isDown = false; });
+        dom.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          camState.targetRadius = Math.max(22, Math.min(44, camState.targetRadius + e.deltaY * 0.015));
+        }, { passive: false });
+      }
+
+      // =========================================================================
+      // 10. MAIN ANIMATION LOOP
+      // =========================================================================
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const elapsed = clock.elapsedTime;
+
+        // Smooth camera damping
+        camState.theta += (camState.targetTheta - camState.theta) * 0.12;
+        camState.phi += (camState.targetPhi - camState.phi) * 0.12;
+        camState.radius += (camState.targetRadius - camState.radius) * 0.12;
+        updateCameraImmediate();
+
+        // 1. Update Moving Vehicles (Deadlock-Free Right-of-Way + Smooth Braking + Wheel Spin)
+        for (let i = movingVehicles.length - 1; i >= 0; i--) {
+          const v = movingVehicles[i];
+          const target = v.waypoints[v.segIdx + 1];
+          const pos = v.mesh.position;
+          const diff = new THREE.Vector3().subVectors(target, pos);
+          diff.y = 0;
+          const dist = diff.length();
+          const fwdDir = dist > 0.001 ? diff.clone().divideScalar(dist) : v.fwdDir;
+          v.fwdDir.copy(fwdDir);
+
+          const braking = shouldVehicleBrake(v, fwdDir);
+          const targetSpd = braking ? 0 : v.maxSpeed;
+          v.curSpeed += (targetSpd - v.curSpeed) * Math.min(1, dt * (braking ? 14 : 6));
+          if (braking && v.curSpeed < 0.08) v.curSpeed = 0;
+
+          // Emissive red brake taillights when braking/waiting
+          v.mesh.userData.tlMat.emissive.setHex(braking ? 0xff1e1e : 0x000000);
+
+          const step = v.curSpeed * dt;
+          if (step > 0) {
+            // Rotate wheels proportionally to movement
+            v.mesh.userData.wheels.forEach(w => { w.rotation.x += step * 3.5; });
+
+            if (dist <= step) {
+              pos.copy(target);
+              v.segIdx++;
+              if (v.segIdx >= v.waypoints.length - 1) {
+                movingVehicles.splice(i, 1);
+                if (v.onArrive) v.onArrive();
+                continue;
+              }
+            } else {
+              pos.addScaledVector(fwdDir, step);
+              const desiredYaw = Math.atan2(fwdDir.x, fwdDir.z);
+              let deltaYaw = desiredYaw - v.mesh.rotation.y;
+              while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+              while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+              v.mesh.rotation.y += deltaYaw * Math.min(1, dt * 16);
+            }
+          }
+        }
+
+        // 2. Blocked Car Shake
+        for (let i = shakeAnims.length - 1; i >= 0; i--) {
+          const s = shakeAnims[i];
+          s.elapsed += dt;
+          const p = s.elapsed / s.duration;
+          if (p >= 1) {
+            s.car.mesh.position.copy(s.origin);
+            s.car.mesh.userData.bodyMat.emissive.setHex(0x000000);
+            shakeAnims.splice(i, 1);
+          } else {
+            const lunge = Math.sin(p * Math.PI) * 0.32;
+            s.car.mesh.position.copy(s.origin).addScaledVector(s.dirVec, lunge);
+            s.car.mesh.userData.bodyMat.emissive.setHex(p < 0.5 ? 0x991b1b : 0x000000);
+          }
+        }
+
+        // 3. Mystery Car Reveal Hop
+        for (let i = revealAnims.length - 1; i >= 0; i--) {
+          const r = revealAnims[i];
+          r.elapsed += dt;
+          const p = r.elapsed / r.duration;
+          if (p >= 1) {
+            r.mesh.position.y = r.originY;
+            r.mesh.scale.set(1, 1, 1);
+            revealAnims.splice(i, 1);
+          } else {
+            const hop = Math.sin(p * Math.PI);
+            r.mesh.position.y = r.originY + hop * 0.55;
+            const sc = 1 + hop * 0.18;
+            r.mesh.scale.set(sc, sc, sc);
+          }
+        }
+
+        // 4. Serpentine Crowd Sliding, Idle Bobbing & Impatient Stomping
+        queueMeshes.forEach((m, idx) => {
+          if (m.userData.targetPos) {
+            m.position.x += (m.userData.targetPos.x - m.position.x) * Math.min(1, dt * 11);
+            m.position.z += (m.userData.targetPos.z - m.position.z) * Math.min(1, dt * 11);
+          }
+          if (m.userData.angryTimer > 0) {
+            m.userData.angryTimer -= dt;
+            m.position.y = 0.28 + Math.abs(Math.sin(elapsed * 18)) * 0.2;
+          } else {
+            const amp = idx === 0 ? 0.08 : 0.03;
+            m.position.y = 0.28 + Math.abs(Math.sin(elapsed * 4.2 + m.userData.bobPhase)) * amp;
+          }
+        });
+
+        // 5. Angry Emoji Spawner & Floating Animation
+        if (!gameOver && queueMeshes.length > 0) {
+          emojiSpawnCooldown -= dt;
+          if (emojiSpawnCooldown <= 0) {
+            spawnAngryEmoji();
+            emojiSpawnCooldown = timeSinceLastBoard > 3.5 ? (0.65 + Math.random() * 0.55) : (1.5 + Math.random() * 1.1);
+          }
+        }
+
+        for (let i = angryEmojis.length - 1; i >= 0; i--) {
+          const e = angryEmojis[i];
+          e.elapsed += dt;
+          const p = e.elapsed / e.duration;
+          if (p >= 1) {
+            emojisGroup.remove(e.sprite);
+            e.mat.dispose();
+            angryEmojis.splice(i, 1);
+          } else {
+            e.sprite.position.set(
+              e.pax.position.x,
+              e.pax.position.y + 1.25 + p * 0.9,
+              e.pax.position.z
+            );
+            const sc = 0.8 + Math.sin(p * Math.PI) * 0.32;
+            e.sprite.scale.set(sc, sc, 1);
+            e.mat.opacity = p > 0.65 ? (1 - p) / 0.35 : 1;
+          }
+        }
+
+        // 6. Hopping Passengers into Buses
+        for (let i = hoppingAnims.length - 1; i >= 0; i--) {
+          const h = hoppingAnims[i];
+          h.t += dt / h.duration;
+          if (h.t >= 1) {
+            passengersGroup.remove(h.mesh);
+            hoppingAnims.splice(i, 1);
+            checkWinOrLose();
+          } else {
+            h.mesh.position.lerpVectors(h.start, h.end, h.t);
+            h.mesh.position.y += Math.sin(h.t * Math.PI) * 1.5;
+            h.mesh.scale.setScalar(1 - h.t * 0.45);
+          }
+        }
+
+        // 7. Celebratory & Reveal Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const pt = particles[i];
+          pt.life -= dt;
+          if (pt.life <= 0) {
+            particlesGroup.remove(pt.mesh);
+            particles.splice(i, 1);
+          } else {
+            pt.vel.y -= 14 * dt;
+            pt.mesh.position.addScaledVector(pt.vel, dt);
+            pt.mesh.rotation.x += 6 * dt;
+            pt.mesh.rotation.y += 6 * dt;
+            pt.mesh.scale.setScalar(Math.max(0.01, pt.life));
+          }
+        }
+
+        processBoarding(dt);
+        renderer.render(scene, camera);
+      }
+
+      // =========================================================================
+      // 11. MODAL & HUD BUTTONS
+      // =========================================================================
+      function showModal(emoji, title, desc, buttons) {
+        document.getElementById('modal-emoji').textContent = emoji;
+        document.getElementById('modal-title').textContent = title;
+        document.getElementById('modal-desc').textContent = desc;
+        const actions = document.getElementById('modal-actions');
+        actions.innerHTML = '';
+        buttons.forEach(b => {
+          const btn = document.createElement('button');
+          btn.className = b.primary
+            ? 'px-6 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-base shadow-lg shadow-blue-500/30 transition active:scale-95'
+            : 'px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-base transition active:scale-95';
+          btn.textContent = b.text;
+          btn.onclick = b.onClick;
+          actions.appendChild(btn);
+        });
+        document.getElementById('modal-backdrop').classList.add('show');
+      }
+
+      function hideModal() {
+        document.getElementById('modal-backdrop').classList.remove('show');
+      }
+
+      document.getElementById('btn-sound').addEventListener('click', (e) => {
+        soundEnabled = !soundEnabled;
+        e.currentTarget.textContent = soundEnabled ? '🔊' : '🔇';
+      });
+      document.getElementById('btn-camera').addEventListener('click', () => {
+        camState.targetTheta = DEFAULT_CAM.theta;
+        camState.targetPhi = DEFAULT_CAM.phi;
+        camState.targetRadius = DEFAULT_CAM.radius;
+      });
+      document.getElementById('btn-restart').addEventListener('click', () => startLevel(level));
+
+      window.onload = function () {
+        initThree();
+        startLevel(1);
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>
