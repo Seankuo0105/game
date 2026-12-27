@@ -1,0 +1,1560 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>8號出口 (The Exit 8) 3D 完整優化版</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=JetBrains+Mono:wght@600;800&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1117;
+      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      z-index: 1;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass-dark {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-pop {
+      transition: transform 0.1s ease, background-color 0.15s ease;
+    }
+    .btn-pop:active { transform: scale(0.93); }
+
+    /* Quadrant 3 Virtual Joystick */
+    #joystick-ui {
+      position: fixed;
+      left: 22px;
+      bottom: 22px;
+      width: 126px;
+      height: 126px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(250, 204, 21, 0.15) 0%, rgba(15, 23, 42, 0.55) 100%);
+      border: 2px dashed rgba(250, 204, 21, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    #joystick-knob {
+      width: 46px;
+      height: 46px;
+      border-radius: 9999px;
+      background: rgba(250, 204, 21, 0.8);
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+      transform: translate(0px, 0px);
+    }
+
+    /* Mobile Multi-Touch Hold Sprint Button */
+    #sprint-btn {
+      position: fixed;
+      right: 22px;
+      bottom: 28px;
+      width: 88px;
+      height: 88px;
+      border-radius: 9999px;
+      z-index: 22;
+      touch-action: none;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.1s ease, box-shadow 0.15s ease;
+    }
+    #sprint-btn.holding {
+      transform: scale(0.92);
+      box-shadow: 0 0 22px rgba(250, 204, 21, 0.65);
+    }
+    #sprint-btn.exhausted {
+      opacity: 0.65;
+    }
+
+    @keyframes pulseRed {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    .stamina-exhausted {
+      animation: pulseRed 0.55s infinite;
+      background-color: #ef4444 !important;
+    }
+
+    #vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 4;
+      background: radial-gradient(circle, rgba(0,0,0,0) 56%, rgba(0,0,0,0.48) 100%);
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="text-white">
+
+  <!-- 3D WebGL Canvas -->
+  <div id="canvas-container"></div>
+  <div id="vignette"></div>
+
+  <!-- Quadrant 3 Virtual Joystick -->
+  <div id="joystick-ui" class="hidden">
+    <div id="joystick-knob"></div>
+  </div>
+  <div id="controls-hint" class="hidden fixed left-5 bottom-[154px] z-15 pointer-events-none text-[11px] font-bold text-amber-200/90 bg-slate-900/75 px-2.5 py-0.5 rounded-full border border-amber-400/30">
+    第三象限移動・其餘轉視角
+  </div>
+
+  <!-- Mobile Multi-Touch Hold Sprint Button -->
+  <button id="sprint-btn" class="glass-dark border-2 border-amber-400/60 text-white select-none">
+    <svg class="absolute inset-0 w-full h-full -rotate-90 pointer-events-none" viewBox="0 0 88 88">
+      <circle cx="44" cy="44" r="39" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="5" />
+      <circle id="sprint-ring" cx="44" cy="44" r="39" fill="none" stroke="#facc15" stroke-width="5"
+        stroke-dasharray="245" stroke-dashoffset="0" stroke-linecap="round" />
+    </svg>
+    <span class="text-2xl leading-none pointer-events-none">🏃</span>
+    <span id="sprint-btn-label" class="text-[11px] font-black text-amber-300 mt-0.5 pointer-events-none">奔跑</span>
+  </button>
+
+  <!-- TOP HUD -->
+  <header id="hud-top" class="fixed top-3 left-3 right-3 z-20 pointer-events-none hidden">
+    <div class="w-full max-w-5xl mx-auto flex items-start justify-between gap-2">
+      <div class="glass-dark pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center font-black text-base shadow shrink-0">8</div>
+        <div class="min-w-[130px] sm:min-w-[165px]">
+          <div class="flex items-center justify-between text-[11px] font-black text-slate-200 mb-1">
+            <span>體力 <span id="stamina-state-text" class="text-emerald-400">充沛</span></span>
+            <span id="stamina-pct" class="mono text-amber-300">100%</span>
+          </div>
+          <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden border border-slate-700">
+            <div id="stamina-bar" class="h-full bg-amber-400 transition-all duration-75" style="width: 100%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass-dark pointer-events-auto rounded-2xl p-1.5 flex items-center gap-1.5">
+        <button id="btn-logbook" class="btn-pop px-3 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-300 flex items-center gap-1.5">
+          <span>📖</span><span>異常圖鑑 (<span id="hud-found-count" class="mono">0</span>/24)</span>
+        </button>
+        <button id="btn-audio" class="btn-pop w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm flex items-center justify-center" title="開關音效">🔊</button>
+        <button id="btn-restart" class="btn-pop w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm flex items-center justify-center" title="重新開始">🔄</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div id="toast-text" class="glass-dark text-amber-300 text-xs sm:text-sm font-bold px-4 py-1.5 rounded-full border border-amber-400/40 whitespace-nowrap"></div>
+  </div>
+
+  <!-- START SCREEN MODAL -->
+  <div id="start-modal" class="fixed inset-0 z-40 bg-slate-950/88 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="glass-dark rounded-3xl p-6 sm:p-8 w-full max-w-md border border-amber-400/35 text-center">
+      <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-400 text-slate-950 text-3xl font-black shadow-lg shadow-amber-500/30 mb-4">8</div>
+      <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white mb-1">8號出口 3D</h1>
+      <p class="text-xs font-bold text-amber-400 tracking-widest uppercase mb-5">The Exit 8 — Realistic Lighting & 24 Visual Anomalies</p>
+
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-700/80 p-4 text-left text-xs sm:text-sm text-slate-200 space-y-2 mb-6">
+        <div class="font-black text-amber-400 text-center pb-1 border-b border-slate-700/80">地下道通行規則</div>
+        <div class="flex items-center gap-2"><span class="text-amber-400">▪</span> 請勿忽視任何異常（24 種全視覺化異常，靜音也能玩）</div>
+        <div class="flex items-center gap-2"><span class="text-rose-400">▪</span> <strong>發現異常，立即回頭</strong>（踏入走廊即可隨時折返）</div>
+        <div class="flex items-center gap-2"><span class="text-emerald-400">▪</span> <strong>沒有異常，請勿回頭</strong></div>
+        <div class="flex items-center gap-2"><span class="text-amber-400">▪</span> 從 <strong>8 號出口</strong> 離開</div>
+      </div>
+
+      <button id="btn-enter" class="btn-pop w-full py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base shadow-xl shadow-amber-500/25">
+        進入地下道 ➔
+      </button>
+
+      <p class="mt-4 text-[11px] font-bold text-slate-400 leading-relaxed">
+        📱 左下第三象限移動・其餘轉視角・右下按住「🏃 奔跑」衝刺<br/>
+        💻 電腦支援 WASD / 方向鍵移動・Shift 奔跑・拖曳轉視角
+      </p>
+    </div>
+  </div>
+
+  <!-- ANOMALY LOGBOOK MODAL -->
+  <div id="logbook-modal" class="fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="glass-dark rounded-3xl p-5 sm:p-6 w-full max-w-2xl max-h-[86vh] flex flex-col border border-slate-700">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h2 class="text-lg font-black text-white">📖 異常圖鑑</h2>
+          <p id="logbook-sub" class="text-xs font-bold text-amber-400">已發現 0 / 24 種異常</p>
+        </div>
+        <button id="btn-close-logbook" class="btn-pop px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">關閉 ✕</button>
+      </div>
+      <div id="logbook-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 overflow-y-auto no-scrollbar pr-1 flex-1"></div>
+    </div>
+  </div>
+
+  <!-- VICTORY MODAL -->
+  <div id="victory-modal" class="fixed inset-0 z-40 bg-amber-950/75 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="glass-dark rounded-3xl p-6 sm:p-8 w-full max-w-md border border-amber-300/50 text-center">
+      <div class="text-5xl mb-3">☀️</div>
+      <h2 class="text-2xl sm:text-3xl font-black text-amber-300 mb-1">成功逃離 8 號出口！</h2>
+      <p class="text-xs sm:text-sm text-slate-300 mb-5">你順利穿過無盡的地下道，重見地面溫暖的陽光。</p>
+
+      <div class="grid grid-cols-3 gap-2 mb-6">
+        <div class="rounded-2xl bg-slate-900/80 p-3 border border-slate-700">
+          <div class="text-[11px] font-bold text-slate-400">通關時間</div>
+          <div id="vic-time" class="mono text-base font-black text-white mt-0.5">00:00</div>
+        </div>
+        <div class="rounded-2xl bg-slate-900/80 p-3 border border-slate-700">
+          <div class="text-[11px] font-bold text-slate-400">失誤次數</div>
+          <div id="vic-mistakes" class="mono text-base font-black text-rose-400 mt-0.5">0</div>
+        </div>
+        <div class="rounded-2xl bg-slate-900/80 p-3 border border-slate-700">
+          <div class="text-[11px] font-bold text-slate-400">發現異常</div>
+          <div id="vic-found" class="mono text-base font-black text-amber-400 mt-0.5">0/24</div>
+        </div>
+      </div>
+
+      <button id="btn-play-again" class="btn-pop w-full py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base shadow-xl">
+        🔄 再玩一次
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. 24 100%-VISUALIZED 3D ANOMALIES
+      // =========================================================================
+      const ANOMALIES = [
+        { id: 'giant_poster',       name: '巨型海報',         desc: '左側牆面其中一張海報異常巨大，幾乎頂到天花板。' },
+        { id: 'staring_eyes',       name: '凝視眼科',         desc: '眼科海報中的大眼睛會隨著你的移動緊盯著你。' },
+        { id: 'upside_down_posters',name: '顛倒海報',         desc: '左側牆面所有海報全部上下顛倒張貼。' },
+        { id: 'dark_posters',       name: '全海報黑化',       desc: '左側海報全部變成詭異紅眼與「快逃」字樣。' },
+        { id: 'smiling_man',        name: '微笑大叔',         desc: '上班族大叔臉上出現詭異大笑並轉頭盯著你。' },
+        { id: 'tall_man',           name: '巨人上班族',       desc: '上班族大叔身高暴增至 2.6 公尺，幾乎頂到天花板。' },
+        { id: 'tiny_man',           name: '迷你上班族',       desc: '迎面走來的上班族大叔縮水成不到 1 公尺高。' },
+        { id: 'fast_man',           name: '暴走大叔',         desc: '上班族大叔以平常 3 倍的詭異速度高速狂奔。' },
+        { id: 'twin_men',           name: '雙胞胎大叔',       desc: '兩位一模一樣的上班族大叔並肩迎面走來。' },
+        { id: 'backward_man',       name: '倒退大叔',         desc: '上班族大叔背對行進方向，詭異地倒退前進。' },
+        { id: 'wall_man',           name: '面壁大叔',         desc: '上班族大叔停在走廊中段，面向右側牆壁一動也不動。' },
+        { id: 'power_outage',       name: '突然停電',         desc: '走入中段時燈光全滅，只剩微弱的緊急逃生綠燈。' },
+        { id: 'light_flicker',      name: '火花閃爍燈管',     desc: '天花板日光燈劇烈閃爍變暗，並不斷噴出亮黃火花粒子。' },
+        { id: 'crooked_lights',     name: '歪斜日光燈',       desc: '天花板上的日光燈管排成雜亂歪斜的角度。' },
+        { id: 'peeking_door',       name: '門縫偷窺紅眼',     desc: '右側維修門微微敞開，漆黑門縫裡有一雙發亮紅眼盯著你。' },
+        { id: 'door_knock',         name: '猛烈震動敲門',     desc: '維修門隨節奏劇烈震動、門把狂抖，門縫噴出灰塵與衝擊波。' },
+        { id: 'tall_knobless_door', name: '狹長無把維修門',   desc: '右側維修門失去門把手，且比例變得異常高瘦。' },
+        { id: 'rogue_cctv',         name: '紅眼追蹤監視器',   desc: '天花板監視器變大、紅燈狂閃並死死旋轉鎖定你。' },
+        { id: 'vent_leak',          name: '通風口黑液滲漏',   desc: '天花板通風口滲出大片黑色黏液並不斷滴落。' },
+        { id: 'shadow_figure',      name: '走廊黑影駐足',     desc: '走廊遠端站著一道高大無臉黑影，靠近後突然消失。' },
+        { id: 'ghost_steps',        name: '逼近的黑色濕腳印', desc: '地面浮現一排正逐步向你逼近的詭異黑色濕腳印。' },
+        { id: 'red_tactile',        name: '血色導盲磚',       desc: '地上原本黃色的導盲磚變成暗紅色且歪斜斷裂。' },
+        { id: 'altered_rules',      name: '規則看板篡改',     desc: '入口規則看板被篡改成紅字「發現異常，請勿回頭」。' },
+        { id: 'fake_exit8',         name: '假 8 號出口',      desc: '進度尚未到達 8（限 6 關前），黃色出口牌卻騙你寫著「出口 8」。' }
+      ];
+
+      // =========================================================================
+      // 2. WEB AUDIO PROCEDURAL SOUNDSCAPE
+      // =========================================================================
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      let audioCtx = null;
+      let soundEnabled = true;
+      let humOsc = null, humGain = null;
+
+      function ensureAudio() {
+        if (!soundEnabled || !AudioCtx) return null;
+        try {
+          if (!audioCtx) audioCtx = new AudioCtx();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          if (!humOsc && audioCtx) {
+            humOsc = audioCtx.createOscillator();
+            humGain = audioCtx.createGain();
+            humOsc.type = 'sine';
+            humOsc.frequency.value = 60;
+            humGain.gain.value = 0.01;
+            humOsc.connect(humGain);
+            humGain.connect(audioCtx.destination);
+            humOsc.start();
+          }
+          return audioCtx;
+        } catch (e) { return null; }
+      }
+
+      function playTone(freq, dur, type = 'sine', vol = 0.055, slideTo = null) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      }
+
+      function playFootstep(vol = 0.04, pitch = 108) {
+        playTone(pitch + Math.random() * 20, 0.05, 'triangle', vol, 48);
+      }
+
+      function playPant() {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const buf = ctx.createBuffer(1, ctx.sampleRate * 0.15, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.45;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const flt = ctx.createBiquadFilter();
+        flt.type = 'bandpass'; flt.frequency.value = 920;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.035, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+        src.connect(flt); flt.connect(g); g.connect(ctx.destination);
+        src.start();
+      }
+
+      const sfx = {
+        powerOut: () => { playTone(95, 0.4, 'sawtooth', 0.12, 26); },
+        knock: () => { playTone(125, 0.06, 'triangle', 0.1, 52); },
+        spark: () => { playTone(180, 0.04, 'sawtooth', 0.035); },
+        reset: () => {
+          playTone(220, 0.2, 'sine', 0.06, 165);
+          setTimeout(() => playTone(165, 0.28, 'sine', 0.06, 110), 150);
+        },
+        victory: () => {
+          [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.42, 'triangle', 0.075), i * 115));
+        }
+      };
+
+      // =========================================================================
+      // 3. HIGH-CONTRAST PROCEDURAL CANVAS TEXTURES + BUMP MAPS (ZERO OVEREXPOSURE)
+      // =========================================================================
+      function makeWallTilePair(repeatX, repeatY) {
+        const w = 512, h = 512;
+        const cCol = document.createElement('canvas'); cCol.width = w; cCol.height = h;
+        const ctx = cCol.getContext('2d');
+
+        const cBump = document.createElement('canvas'); cBump.width = w; cBump.height = h;
+        const bctx = cBump.getContext('2d');
+
+        // Base grout color
+        ctx.fillStyle = '#7d8488';
+        ctx.fillRect(0, 0, w, h);
+        bctx.fillStyle = '#202020';
+        bctx.fillRect(0, 0, w, h);
+
+        const cols = 8, rows = 8;
+        const cw = w / cols, ch = h / rows;
+        const grout = 4;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const jitter = Math.floor((Math.random() - 0.5) * 14);
+            const rVal = 210 + jitter, gVal = 214 + jitter, bVal = 211 + jitter;
+            ctx.fillStyle = `rgb(${rVal},${gVal},${bVal})`;
+            ctx.fillRect(c * cw + grout / 2, r * ch + grout / 2, cw - grout, ch - grout);
+
+            bctx.fillStyle = '#e8e8e8';
+            bctx.fillRect(c * cw + grout / 2, r * ch + grout / 2, cw - grout, ch - grout);
+          }
+        }
+
+        // Subtle water-stain / grime gradient at bottom baseboard
+        const grad = ctx.createLinearGradient(0, h * 0.78, 0, h);
+        grad.addColorStop(0, 'rgba(65, 72, 76, 0)');
+        grad.addColorStop(1, 'rgba(48, 55, 60, 0.35)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, h * 0.78, w, h * 0.22);
+
+        const map = new THREE.CanvasTexture(cCol);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(repeatX, repeatY);
+
+        const bump = new THREE.CanvasTexture(cBump);
+        bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+        bump.repeat.set(repeatX, repeatY);
+
+        return { map, bump };
+      }
+
+      function makeTerrazzoFloorPair(repeatX, repeatY) {
+        const w = 512, h = 512;
+        const cCol = document.createElement('canvas'); cCol.width = w; cCol.height = h;
+        const ctx = cCol.getContext('2d');
+        const cBump = document.createElement('canvas'); cBump.width = w; cBump.height = h;
+        const bctx = cBump.getContext('2d');
+
+        ctx.fillStyle = '#9ea4a8';
+        ctx.fillRect(0, 0, w, h);
+        bctx.fillStyle = '#d0d0d0';
+        bctx.fillRect(0, 0, w, h);
+
+        // Terrazzo aggregate speckles
+        for (let i = 0; i < 1600; i++) {
+          const x = Math.random() * w, y = Math.random() * h;
+          const sz = 1.5 + Math.random() * 2.8;
+          ctx.fillStyle = Math.random() < 0.5 ? 'rgba(65,72,78,0.35)' : 'rgba(225,230,234,0.35)';
+          ctx.fillRect(x, y, sz, sz);
+        }
+
+        // Clear tile seams
+        ctx.strokeStyle = '#5c6368'; ctx.lineWidth = 4;
+        bctx.strokeStyle = '#303030'; bctx.lineWidth = 4;
+        for (let i = 0; i <= 4; i++) {
+          const p = i * (w / 4);
+          ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, h); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(w, p); ctx.stroke();
+          bctx.beginPath(); bctx.moveTo(p, 0); bctx.lineTo(p, h); bctx.stroke();
+          bctx.beginPath(); bctx.moveTo(0, p); bctx.lineTo(w, p); bctx.stroke();
+        }
+
+        const map = new THREE.CanvasTexture(cCol);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(repeatX, repeatY);
+        const bump = new THREE.CanvasTexture(cBump);
+        bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+        bump.repeat.set(repeatX, repeatY);
+        return { map, bump };
+      }
+
+      function makeTactilePair(colorMain, colorRidge, repeatY = 30) {
+        const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        const cb = document.createElement('canvas'); cb.width = 128; cb.height = 128;
+        const bctx = cb.getContext('2d');
+
+        ctx.fillStyle = colorMain; ctx.fillRect(0, 0, 128, 128);
+        bctx.fillStyle = '#303030'; bctx.fillRect(0, 0, 128, 128);
+
+        ctx.fillStyle = colorRidge;
+        bctx.fillStyle = '#ffffff';
+        for (let x = 14; x < 128; x += 28) {
+          ctx.fillRect(x, 6, 12, 116);
+          bctx.fillRect(x, 6, 12, 116);
+        }
+
+        const map = new THREE.CanvasTexture(c);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(1, repeatY);
+        const bump = new THREE.CanvasTexture(cb);
+        bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.set(1, repeatY);
+        return { map, bump };
+      }
+
+      function makeCeilingGridTexture(repeatX, repeatY) {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#525b63'; ctx.fillRect(0, 0, 256, 256);
+        ctx.strokeStyle = '#323940'; ctx.lineWidth = 4;
+        for (let i = 0; i <= 4; i++) {
+          const p = i * 64;
+          ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, 256); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(256, p); ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeatX, repeatY);
+        return tex;
+      }
+
+      function makeRulesSignTexture(altered = false) {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 384;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#e5e7eb'; ctx.fillRect(0, 0, 512, 384);
+        ctx.strokeStyle = altered ? '#991b1b' : '#1e293b'; ctx.lineWidth = 10;
+        ctx.strokeRect(12, 12, 488, 360);
+
+        ctx.fillStyle = altered ? '#dc2626' : '#eab308'; ctx.fillRect(22, 22, 468, 66);
+        ctx.fillStyle = altered ? '#ffffff' : '#0f172a';
+        ctx.font = '900 34px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('案內・8號出口通行規則', 256, 67);
+
+        ctx.textAlign = 'left'; ctx.font = '800 30px "Noto Sans TC", sans-serif';
+        ctx.fillStyle = '#1e293b'; ctx.fillText('1. 請勿忽視任何異常', 48, 148);
+        if (altered) {
+          ctx.fillStyle = '#dc2626';
+          ctx.fillText('2. 發現異常，請勿回頭', 48, 206);
+          ctx.fillText('3. 沒有異常，立刻回頭', 48, 264);
+        } else {
+          ctx.fillStyle = '#dc2626'; ctx.fillText('2. 發現異常，立即回頭', 48, 206);
+          ctx.fillStyle = '#047857'; ctx.fillText('3. 沒有異常，請勿回頭', 48, 264);
+        }
+        ctx.fillStyle = '#1e293b'; ctx.fillText('4. 從 8 號出口離開', 48, 322);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makeExitSignTexture(num) {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#eab308'; ctx.fillRect(0, 0, 512, 160);
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 8; ctx.strokeRect(6, 6, 500, 148);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '900 58px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(`出口  ${num}   ↑`, 256, 82);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makePosterTexture(type, eyeDx = 0, eyeDy = 0) {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 384;
+        const ctx = c.getContext('2d');
+
+        if (type === 'dark_eye') {
+          ctx.fillStyle = '#09090b'; ctx.fillRect(0, 0, 256, 384);
+          ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 12; ctx.strokeRect(10, 10, 236, 364);
+          ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(128, 145, 72, 42, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#dc2626'; ctx.beginPath(); ctx.arc(128, 145, 24, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(128, 145, 11, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ef4444'; ctx.font = '900 54px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('快逃', 128, 285);
+          return new THREE.CanvasTexture(c);
+        }
+        if (type === 'coffee') {
+          ctx.fillStyle = '#f5e6c8'; ctx.fillRect(0, 0, 256, 384);
+          ctx.fillStyle = '#78350f'; ctx.beginPath(); ctx.arc(128, 160, 62, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#fffbeb'; ctx.beginPath(); ctx.arc(128, 160, 44, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#451a03'; ctx.font = '900 30px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('職人手沖咖啡', 128, 280);
+        } else if (type === 'dental') {
+          ctx.fillStyle = '#d6eaf8'; ctx.fillRect(0, 0, 256, 384);
+          ctx.fillStyle = '#0284c7'; ctx.fillRect(0, 0, 256, 84);
+          ctx.fillStyle = '#fff'; ctx.font = '900 30px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('微笑牙科診所', 128, 54);
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(128, 195, 58, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#0369a1'; ctx.font = '800 24px "Noto Sans TC", sans-serif';
+          ctx.fillText('預約專線 02-2345', 128, 315);
+        } else if (type === 'art') {
+          ctx.fillStyle = '#1e1b4b'; ctx.fillRect(0, 0, 256, 384);
+          ctx.fillStyle = '#f43f5e'; ctx.beginPath(); ctx.arc(110, 150, 56, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#38bdf8'; ctx.fillRect(105, 130, 88, 92);
+          ctx.fillStyle = '#f8fafc'; ctx.font = '900 30px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('現代幾何藝術展', 128, 295);
+        } else if (type === 'portrait') {
+          ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 256, 384);
+          ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, 256, 66);
+          ctx.fillStyle = '#ffffff'; ctx.font = '900 26px "Noto Sans TC", sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('明視眼科中心', 128, 43);
+          ctx.fillStyle = '#fde68a'; ctx.beginPath(); ctx.ellipse(128, 185, 62, 78, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.ellipse(102, 172, 16, 11, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(154, 172, 16, 11, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath(); ctx.arc(102 + eyeDx, 172 + eyeDy, 6.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(154 + eyeDx, 172 + eyeDy, 6.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#92400e'; ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.arc(128, 212, 18, 0.2, Math.PI - 0.2); ctx.stroke();
+          ctx.fillStyle = '#0f172a'; ctx.font = '800 22px "Noto Sans TC", sans-serif';
+          ctx.fillText('守護您的清晰視界', 128, 325);
+        } else {
+          ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, 256, 384);
+          ctx.fillStyle = '#fbbf24'; ctx.font = '900 84px serif'; ctx.textAlign = 'center'; ctx.fillText('♪', 128, 165);
+          ctx.fillStyle = '#ffffff'; ctx.font = '900 30px "Noto Sans TC", sans-serif';
+          ctx.fillText('冬季交響音樂會', 128, 260);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      // =========================================================================
+      // 4. COMPACT 24M SEAMLESS Z-CORRIDOR & VISUALIZED ANOMALY PROPS
+      // =========================================================================
+      const CORRIDOR_LEN = 24.0;   // Compact 24m main corridor!
+      const HALF_W = 2.2;          // Width = 4.4m
+      const CONN_SHIFT_X = 11.0;   // Seamless portal shift X
+
+      let scene, camera, renderer, clock;
+      let ambientLight, emergencyGreenLight;
+      let mainCeilingLights = [], mainCeilingPanels = [], mainCeilingPanelMats = [];
+      let exitSignMesh, exitSignMat;
+      let rulesBoardMat, normalRulesTex, alteredRulesTex;
+      let mainTactileMesh, normalTactilePair, redTactilePair;
+      let posterMeshes = [];
+      let doorGroups = [], doorPanels = [], doorKnobs = [], peekEyesGroup = null;
+      let cctvGroup, cctvLedMat, cctvLensMat;
+      let ventStainMesh, ventDrops = [];
+      let shadowFigureGroup;
+      let ghostFootprints = [];
+      let fxParticlesGroup, fxParticles = [];
+      let exit8EndWall, exit8StairsGroup;
+      let npcPrimary, npcTwin;
+
+      const POSTER_TYPES = ['coffee', 'dental', 'art', 'portrait', 'music'];
+      const POSTER_ZS = [-5.2, -9.2, -13.2, -17.2, -21.0];
+      const DOOR_ZS = [-6.8, -13.2, -19.6];
+
+      function createSalarymanMesh() {
+        const g = new THREE.Group();
+        const shirtMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+        const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.65 });
+        const hairMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.78, 0.18), pantsMat); legL.position.set(-0.11, 0.39, 0);
+        const legR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.78, 0.18), pantsMat); legR.position.set(0.11, 0.39, 0);
+        g.add(legL, legR);
+
+        const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.24), shirtMat); torso.position.y = 1.08;
+        g.add(torso);
+
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.38, 0.03), new THREE.MeshStandardMaterial({ color: 0x1d4ed8 }));
+        tie.position.set(0, 1.08, 0.13); g.add(tie);
+
+        const armL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.56, 0.13), shirtMat); armL.position.set(-0.3, 1.05, 0);
+        const armR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.56, 0.13), shirtMat); armR.position.set(0.3, 1.05, 0);
+        const briefcase = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.42), new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.55 }));
+        briefcase.position.set(0.04, -0.34, 0); armR.add(briefcase);
+        g.add(armL, armR);
+
+        const head = new THREE.Group(); head.position.y = 1.56;
+        head.add(new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), skinMat));
+        head.add(new THREE.Mesh(new THREE.SphereGeometry(0.165, 10, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat));
+
+        const sc = document.createElement('canvas'); sc.width = 128; sc.height = 128;
+        const sctx = sc.getContext('2d');
+        sctx.fillStyle = '#09090b';
+        sctx.beginPath(); sctx.arc(42, 46, 9, 0, Math.PI * 2); sctx.arc(86, 46, 9, 0, Math.PI * 2); sctx.fill();
+        sctx.strokeStyle = '#dc2626'; sctx.lineWidth = 10;
+        sctx.beginPath(); sctx.arc(64, 68, 36, 0.15, Math.PI - 0.15); sctx.stroke();
+        const smile = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true }));
+        smile.position.set(0, -0.02, 0.165); smile.visible = false;
+        head.add(smile); g.add(head);
+
+        return { group: g, head, legL, legR, armL, armR, smile };
+      }
+
+      function buildCompactSeamlessCorridor() {
+        const wallLong = makeWallTilePair(7, 1);
+        const wallShort = makeWallTilePair(3, 1);
+        const floorLong = makeTerrazzoFloorPair(2, 12);
+        const floorConn = makeTerrazzoFloorPair(6, 2);
+
+        const wallMatLong = new THREE.MeshStandardMaterial({ map: wallLong.map, bumpMap: wallLong.bump, bumpScale: 0.03, roughness: 0.62 });
+        const wallMatShort = new THREE.MeshStandardMaterial({ map: wallShort.map, bumpMap: wallShort.bump, bumpScale: 0.03, roughness: 0.62 });
+        const floorMatLong = new THREE.MeshStandardMaterial({ map: floorLong.map, bumpMap: floorLong.bump, bumpScale: 0.02, roughness: 0.72 });
+        const floorMatConn = new THREE.MeshStandardMaterial({ map: floorConn.map, bumpMap: floorConn.bump, bumpScale: 0.02, roughness: 0.72 });
+        const ceilMatLong = new THREE.MeshStandardMaterial({ map: makeCeilingGridTexture(2, 12), roughness: 0.85 });
+        const ceilMatConn = new THREE.MeshStandardMaterial({ map: makeCeilingGridTexture(6, 2), roughness: 0.85 });
+
+        normalTactilePair = makeTactilePair('#eab308', '#ca8a04', 28);
+        redTactilePair = makeTactilePair('#991b1b', '#450a0a', 28);
+        const fakeTactileMat = new THREE.MeshStandardMaterial({ map: normalTactilePair.map, bumpMap: normalTactilePair.bump, bumpScale: 0.04, roughness: 0.65 });
+
+        function addBox(w, h, d, x, y, z, mat) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          m.position.set(x, y, z);
+          scene.add(m);
+          return m;
+        }
+
+        // A. MAIN CORRIDOR: x ∈ [-2.2, 2.2], z ∈ [-24, 0] (24m long!)
+        addBox(4.4, 0.2, 24, 0, -0.1, -12, floorMatLong);
+        addBox(4.4, 0.2, 24, 0, 3.5, -12, ceilMatLong);
+        addBox(0.2, 3.4, 19.6, -2.3, 1.7, -12, wallMatLong);
+        addBox(0.2, 3.4, 19.6, 2.3, 1.7, -12, wallMatLong);
+
+        mainTactileMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.46, 24),
+          new THREE.MeshStandardMaterial({ map: normalTactilePair.map, bumpMap: normalTactilePair.bump, bumpScale: 0.04, roughness: 0.65 })
+        );
+        mainTactileMesh.rotation.x = -Math.PI / 2;
+        mainTactileMesh.position.set(0, 0.008, -12);
+        scene.add(mainTactileMesh);
+
+        // Recessed Fluorescent Light Fixtures (soft, non-overexposed)
+        const frameGeo = new THREE.BoxGeometry(1.05, 0.08, 2.2);
+        const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
+        const tubeGeo = new THREE.BoxGeometry(0.86, 0.04, 2.0);
+        for (let z = -3.5; z >= -21.5; z -= 4.5) {
+          const f = new THREE.Mesh(frameGeo, frameMat);
+          f.position.set(0, 3.38, z); scene.add(f);
+
+          const pMat = new THREE.MeshBasicMaterial({ color: 0xeef6ff });
+          mainCeilingPanelMats.push(pMat);
+          const panel = new THREE.Mesh(tubeGeo, pMat);
+          panel.position.set(0, 3.35, z); scene.add(panel);
+          mainCeilingPanels.push(panel);
+
+          const pl = new THREE.PointLight(0xeef6ff, 0.52, 12, 2);
+          pl.position.set(0, 3.05, z); scene.add(pl);
+          mainCeilingLights.push(pl);
+        }
+
+        // Subtle Emergency Green Light (visible during Power Outage)
+        emergencyGreenLight = new THREE.PointLight(0x22c55e, 0, 14, 2);
+        emergencyGreenLight.position.set(0, 2.9, -12);
+        scene.add(emergencyGreenLight);
+
+        // B. START CONNECTOR: z ∈ [-2.2, 2.2], x ∈ [-13.2, 2.2] + FAKE PREV (18m)
+        addBox(15.4, 0.2, 4.4, -5.5, -0.1, 0, floorMatConn);
+        addBox(15.4, 0.2, 4.4, -5.5, 3.5, 0, ceilMatConn);
+        addBox(11.0, 3.4, 0.2, -7.7, 1.7, -2.3, wallMatShort);
+        addBox(11.0, 3.4, 0.2, -3.3, 1.7, 2.3, wallMatShort);
+        addBox(0.2, 3.4, 4.4, 2.3, 1.7, 0, wallMatShort);
+        addBox(0.2, 3.4, 4.4, -13.3, 1.7, 0, wallMatShort);
+
+        [-3.5, -8.5].forEach(lx => {
+          const p = new THREE.Mesh(tubeGeo, new THREE.MeshBasicMaterial({ color: 0xeef6ff }));
+          p.rotation.y = Math.PI / 2; p.position.set(lx, 3.36, 0); scene.add(p);
+          const pl = new THREE.PointLight(0xeef6ff, 0.48, 11, 2);
+          pl.position.set(lx, 3.05, 0); scene.add(pl);
+        });
+
+        // Fake Previous Corridor (x = -11, z = 2.2 .. 20.2)
+        addBox(4.4, 0.2, 18, -11, -0.1, 11.2, floorMatLong);
+        addBox(4.4, 0.2, 18, -11, 3.5, 11.2, ceilMatLong);
+        addBox(0.2, 3.4, 18, -13.3, 1.7, 11.2, wallMatLong);
+        addBox(0.2, 3.4, 18, -8.7, 1.7, 11.2, wallMatLong);
+        const prevTac = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 18), fakeTactileMat);
+        prevTac.rotation.x = -Math.PI / 2; prevTac.position.set(-11, 0.008, 11.2); scene.add(prevTac);
+        [6, 14].forEach(z => {
+          const p = new THREE.Mesh(tubeGeo, new THREE.MeshBasicMaterial({ color: 0xeef6ff }));
+          p.position.set(-11, 3.36, z); scene.add(p);
+          const pl = new THREE.PointLight(0xeef6ff, 0.45, 12, 2);
+          pl.position.set(-11, 3.05, z); scene.add(pl);
+        });
+
+        // C. END CONNECTOR: z ∈ [-26.2, -21.8], x ∈ [-2.2, 13.2] + FAKE NEXT (18m)
+        addBox(15.4, 0.2, 4.4, 5.5, -0.1, -24, floorMatConn);
+        addBox(15.4, 0.2, 4.4, 5.5, 3.5, -24, ceilMatConn);
+        addBox(11.0, 3.4, 0.2, 7.7, 1.7, -21.7, wallMatShort);
+        addBox(11.0, 3.4, 0.2, 3.3, 1.7, -26.3, wallMatShort);
+        addBox(0.2, 3.4, 4.4, -2.3, 1.7, -24, wallMatShort);
+        exit8EndWall = addBox(0.2, 3.4, 4.4, 13.3, 1.7, -24, wallMatShort);
+
+        [3.5, 8.5].forEach(lx => {
+          const p = new THREE.Mesh(tubeGeo, new THREE.MeshBasicMaterial({ color: 0xeef6ff }));
+          p.rotation.y = Math.PI / 2; p.position.set(lx, 3.36, -24); scene.add(p);
+          const pl = new THREE.PointLight(0xeef6ff, 0.48, 11, 2);
+          pl.position.set(lx, 3.05, -24); scene.add(pl);
+        });
+
+        // Fake Next Corridor (x = +11, z = -26.2 .. -44.2)
+        addBox(4.4, 0.2, 18, 11, -0.1, -35.2, floorMatLong);
+        addBox(4.4, 0.2, 18, 11, 3.5, -35.2, ceilMatLong);
+        addBox(0.2, 3.4, 18, 8.7, 1.7, -35.2, wallMatLong);
+        addBox(0.2, 3.4, 18, 13.3, 1.7, -35.2, wallMatLong);
+        const nextTac = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 18), fakeTactileMat);
+        nextTac.rotation.x = -Math.PI / 2; nextTac.position.set(11, 0.008, -35.2); scene.add(nextTac);
+        [-30, -38].forEach(z => {
+          const p = new THREE.Mesh(tubeGeo, new THREE.MeshBasicMaterial({ color: 0xeef6ff }));
+          p.position.set(11, 3.36, z); scene.add(p);
+          const pl = new THREE.PointLight(0xeef6ff, 0.45, 12, 2);
+          pl.position.set(11, 3.05, z); scene.add(pl);
+        });
+
+        // D. EXIT 8 SUNLIT VICTORY STAIRCASE (x > 13.2, z = -24)
+        exit8StairsGroup = new THREE.Group();
+        exit8StairsGroup.position.set(13.2, 0, -24);
+        const stairMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
+        for (let s = 0; s < 14; s++) {
+          const step = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.26, 4.2), stairMat);
+          step.position.set(0.3 + s * 0.52, 0.13 + s * 0.24, 0);
+          exit8StairsGroup.add(step);
+        }
+        const sunGlow = new THREE.PointLight(0xfde68a, 1.8, 22, 1.5);
+        sunGlow.position.set(7.2, 4.8, 0);
+        exit8StairsGroup.add(sunGlow);
+        const skyBackdrop = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 7.5), new THREE.MeshBasicMaterial({ color: 0xfef9c3 }));
+        skyBackdrop.position.set(8.0, 3.6, 0); skyBackdrop.rotation.y = -Math.PI / 2;
+        exit8StairsGroup.add(skyBackdrop);
+        const exit8Banner = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.75), new THREE.MeshBasicMaterial({ map: makeExitSignTexture(8) }));
+        exit8Banner.position.set(0.25, 2.8, 0); exit8Banner.rotation.y = -Math.PI / 2;
+        exit8StairsGroup.add(exit8Banner);
+        exit8StairsGroup.visible = false;
+        scene.add(exit8StairsGroup);
+
+        // E. PROPS & VISUALIZED ANOMALY OBJECTS
+        normalRulesTex = makeRulesSignTexture(false);
+        alteredRulesTex = makeRulesSignTexture(true);
+        rulesBoardMat = new THREE.MeshStandardMaterial({ map: normalRulesTex, roughness: 0.5 });
+        const rulesBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 1.16), rulesBoardMat);
+        rulesBoard.position.set(-2.18, 1.82, -2.8); rulesBoard.rotation.y = Math.PI / 2;
+        scene.add(rulesBoard);
+
+        exitSignMat = new THREE.MeshBasicMaterial({ map: makeExitSignTexture(0) });
+        exitSignMesh = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.56, 0.08), exitSignMat);
+        exitSignMesh.position.set(0, 2.86, -4.0);
+        scene.add(exitSignMesh);
+
+        const frameMatP = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45 });
+        POSTER_TYPES.forEach((type, idx) => {
+          const z = POSTER_ZS[idx];
+          const tex = makePosterTexture(type);
+          const pGroup = new THREE.Group();
+          pGroup.position.set(-2.18, 1.7, z);
+          pGroup.rotation.y = Math.PI / 2;
+          pGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1.12, 1.6, 0.04), frameMatP));
+          const artMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
+          const art = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.48), artMat);
+          art.position.z = 0.025; pGroup.add(art);
+          pGroup.userData = { type, artMat, normalTex: tex, baseY: 1.7 };
+          scene.add(pGroup);
+          posterMeshes.push(pGroup);
+        });
+
+        const doorMat = new THREE.MeshStandardMaterial({ color: 0x859099, metalness: 0.35, roughness: 0.55 });
+        const knobMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.7, roughness: 0.3 });
+        DOOR_ZS.forEach((dz, idx) => {
+          const recess = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 2.18), new THREE.MeshBasicMaterial({ color: 0x020617 }));
+          recess.position.set(2.19, 1.09, dz); recess.rotation.y = -Math.PI / 2;
+          scene.add(recess);
+
+          const pivot = new THREE.Group();
+          pivot.position.set(2.18, 0, dz - 0.54);
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.18, 1.08), doorMat);
+          panel.position.set(0, 1.09, 0.54); pivot.add(panel);
+          const knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), knobMat);
+          knob.position.set(-0.06, 1.05, 0.92); pivot.add(knob);
+
+          scene.add(pivot);
+          doorGroups.push(pivot); doorPanels.push(panel); doorKnobs.push(knob);
+
+          if (idx === 1) {
+            peekEyesGroup = new THREE.Group();
+            peekEyesGroup.position.set(2.15, 1.48, dz + 0.36);
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+            const e1 = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), eyeMat); e1.position.z = -0.045;
+            const e2 = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), eyeMat); e2.position.z = 0.045;
+            peekEyesGroup.add(e1, e2); peekEyesGroup.visible = false;
+            scene.add(peekEyesGroup);
+          }
+        });
+
+        cctvGroup = new THREE.Group();
+        cctvGroup.position.set(1.88, 3.1, -10.5);
+        cctvGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.42), new THREE.MeshStandardMaterial({ color: 0x334155 })));
+        cctvLensMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 10), cctvLensMat);
+        lens.rotation.x = Math.PI / 2; lens.position.z = 0.22; cctvGroup.add(lens);
+        cctvLedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const led = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), cctvLedMat);
+        led.position.set(0.07, 0.05, 0.21); cctvGroup.add(led);
+        scene.add(cctvGroup);
+
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 0.9), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+        vent.position.set(0, 3.38, -15.5); scene.add(vent);
+        ventStainMesh = new THREE.Mesh(new THREE.CircleGeometry(1.35, 16), new THREE.MeshBasicMaterial({ color: 0x09090b, transparent: true, opacity: 0.9 }));
+        ventStainMesh.rotation.x = Math.PI / 2; ventStainMesh.position.set(0, 3.37, -15.5); ventStainMesh.visible = false;
+        scene.add(ventStainMesh);
+        const dropGeo = new THREE.SphereGeometry(0.048, 6, 6);
+        const dropMat = new THREE.MeshBasicMaterial({ color: 0x020617 });
+        for (let i = 0; i < 8; i++) {
+          const d = new THREE.Mesh(dropGeo, dropMat);
+          d.position.set((Math.random() - 0.5) * 0.7, 3.3 - i * 0.4, -15.5 + (Math.random() - 0.5) * 0.7);
+          d.visible = false; scene.add(d); ventDrops.push(d);
+        }
+
+        shadowFigureGroup = new THREE.Group();
+        const shadMat = new THREE.MeshBasicMaterial({ color: 0x020617 });
+        const sBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 1.65, 10), shadMat); sBody.position.y = 1.08;
+        const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), shadMat); sHead.position.y = 2.1;
+        shadowFigureGroup.add(sBody, sHead);
+        shadowFigureGroup.position.set(-0.4, 0, -21.0); shadowFigureGroup.visible = false;
+        scene.add(shadowFigureGroup);
+
+        // Dynamic Approaching Black Wet Footprints (Visualized Ghost Steps!)
+        const fpMat = new THREE.MeshBasicMaterial({ color: 0x050505, transparent: true, opacity: 0.88 });
+        const fpGeo = new THREE.PlaneGeometry(0.18, 0.36);
+        for (let i = 0; i < 14; i++) {
+          const fp = new THREE.Mesh(fpGeo, fpMat);
+          fp.rotation.x = -Math.PI / 2;
+          fp.position.set((i % 2 === 0 ? -0.2 : 0.2) - 0.35, 0.014, -21.5 + i * 1.25);
+          fp.visible = false;
+          scene.add(fp);
+          ghostFootprints.push(fp);
+        }
+
+        fxParticlesGroup = new THREE.Group();
+        scene.add(fxParticlesGroup);
+
+        npcPrimary = createSalarymanMesh(); scene.add(npcPrimary.group);
+        npcTwin = createSalarymanMesh(); npcTwin.group.visible = false; scene.add(npcTwin.group);
+      }
+
+      // =========================================================================
+      // 5. VISUAL FX SPAWNERS (DOOR DUST/SHOCKWAVE & LIGHT SPARKS)
+      // =========================================================================
+      const fxBoxGeo = new THREE.BoxGeometry(0.08, 0.08, 0.08);
+      function spawnDoorDustBurst(x, y, z) {
+        // Dust particles bursting from door seam
+        for (let i = 0; i < 7; i++) {
+          const m = new THREE.Mesh(fxBoxGeo, new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.85 }));
+          m.position.set(x - 0.06, y + (Math.random() - 0.5) * 1.4, z + (Math.random() - 0.5) * 0.9);
+          fxParticlesGroup.add(m);
+          fxParticles.push({
+            mesh: m,
+            vel: new THREE.Vector3(-1.4 - Math.random() * 1.6, 0.4 + Math.random() * 0.8, (Math.random() - 0.5) * 0.8),
+            life: 0.45 + Math.random() * 0.2, maxLife: 0.65, grav: 2.0
+          });
+        }
+        // Dark shockwave ring on the door face
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.12, 0.22, 16),
+          new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+        );
+        ring.position.set(x - 0.08, y, z);
+        ring.rotation.y = -Math.PI / 2;
+        fxParticlesGroup.add(ring);
+        fxParticles.push({ mesh: ring, vel: new THREE.Vector3(0, 0, 0), life: 0.35, maxLife: 0.35, isRing: true });
+      }
+
+      function spawnLightSparks(x, y, z) {
+        for (let i = 0; i < 6; i++) {
+          const m = new THREE.Mesh(fxBoxGeo, new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 1 }));
+          m.scale.setScalar(0.75);
+          m.position.set(x + (Math.random() - 0.5) * 0.6, y, z + (Math.random() - 0.5) * 1.2);
+          fxParticlesGroup.add(m);
+          fxParticles.push({
+            mesh: m,
+            vel: new THREE.Vector3((Math.random() - 0.5) * 2.2, -1.2 - Math.random() * 1.5, (Math.random() - 0.5) * 2.2),
+            life: 0.4 + Math.random() * 0.25, maxLife: 0.65, grav: 9.0
+          });
+        }
+      }
+
+      // =========================================================================
+      // 6. GAME STATE, ANTI-CONFUSION FAKE EXIT 8 & LOOP ENGINE
+      // =========================================================================
+      let gameStarted = false;
+      let victoryTriggered = false;
+      let exitNum = 0;
+      let currentAnomaly = null;
+      let discoveredSet = new Set();
+      let mistakes = 0;
+      let startTime = 0;
+      let hasEnteredMain = false;
+      let powerOutTriggered = false;
+      let knockCooldown = 0;
+      let ghostStepTimer = 0;
+      let ghostStepIdx = 0;
+      let pantCooldown = 0;
+
+      const player = {
+        x: -3.5, y: 0, z: 0,
+        eyeHeight: 1.62,
+        yaw: -Math.PI / 2,
+        pitch: 0,
+        joyX: 0, joyY: 0,
+        sprintBtnHeld: false,
+        keys: { w: false, s: false, a: false, d: false, shift: false },
+        stamina: 100,
+        exhausted: false,
+        bobPhase: 0,
+        lastStepSign: 1
+      };
+
+      const npcState = { active: true, z: -22.2, x: 0.88, speed: 1.65, stepPhase: 0, lastStepSign: 1 };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-text').textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2800);
+      }
+
+      function setupLoop(newExitNum) {
+        exitNum = newExitNum;
+        hasEnteredMain = false;
+        powerOutTriggered = false;
+        knockCooldown = 0;
+        ghostStepTimer = 0;
+        ghostStepIdx = 0;
+
+        // STRICT RULE: Exit 0 and Exit 8 are ALWAYS 0% anomaly!
+        if (exitNum === 0 || exitNum >= 8) {
+          currentAnomaly = null;
+        } else {
+          if (Math.random() < 0.65) {
+            // STRICT RULE: fake_exit8 is ONLY allowed when exitNum <= 6!
+            const eligible = ANOMALIES.filter(a => !(a.id === 'fake_exit8' && exitNum > 6));
+            const unseen = eligible.filter(a => !discoveredSet.has(a.id));
+            const pool = unseen.length > 0 ? unseen : eligible;
+            currentAnomaly = pool[Math.floor(Math.random() * pool.length)].id;
+          } else {
+            currentAnomaly = null;
+          }
+        }
+
+        // Reset baseline lighting & props
+        ambientLight.color.setHex(0xdbe4ec);
+        ambientLight.intensity = 0.28;
+        emergencyGreenLight.intensity = 0;
+        mainCeilingLights.forEach(l => { l.color.setHex(0xeef6ff); l.intensity = 0.52; });
+        mainCeilingPanelMats.forEach(m => m.color.setHex(0xeef6ff));
+        mainCeilingPanels.forEach(p => { p.rotation.y = 0; });
+
+        rulesBoardMat.map = normalRulesTex; rulesBoardMat.needsUpdate = true;
+
+        exitSignMat.map.dispose();
+        exitSignMat.map = makeExitSignTexture(exitNum);
+        exitSignMat.needsUpdate = true;
+
+        mainTactileMesh.material.map = normalTactilePair.map;
+        mainTactileMesh.material.bumpMap = normalTactilePair.bump;
+        mainTactileMesh.material.needsUpdate = true;
+        mainTactileMesh.rotation.z = 0;
+
+        posterMeshes.forEach(pg => {
+          pg.scale.set(1, 1, 1);
+          pg.rotation.z = 0;
+          pg.position.y = pg.userData.baseY;
+          pg.userData.artMat.map = pg.userData.normalTex;
+          pg.userData.artMat.needsUpdate = true;
+        });
+
+        doorGroups.forEach(d => { d.rotation.y = 0; d.position.x = 2.18; });
+        doorPanels.forEach(p => { p.scale.set(1, 1, 1); });
+        doorKnobs.forEach(k => { k.visible = true; k.position.y = 1.05; });
+        peekEyesGroup.visible = false;
+
+        cctvGroup.scale.set(1, 1, 1);
+        cctvGroup.rotation.set(0, 0, 0);
+        cctvLensMat.color.setHex(0x0f172a);
+
+        ventStainMesh.visible = false;
+        ventDrops.forEach(d => { d.visible = false; });
+        shadowFigureGroup.visible = false;
+        ghostFootprints.forEach(fp => { fp.visible = false; });
+
+        const isExit8 = (exitNum >= 8);
+        exit8EndWall.visible = !isExit8;
+        exit8StairsGroup.visible = isExit8;
+
+        // Reset NPCs
+        npcState.active = true;
+        npcState.z = -22.5;
+        npcState.x = 0.88;
+        npcState.speed = 1.65;
+        npcPrimary.group.visible = true;
+        npcPrimary.group.scale.set(1, 1, 1);
+        npcPrimary.group.position.set(npcState.x, 0, npcState.z);
+        npcPrimary.group.rotation.y = 0;
+        npcPrimary.head.rotation.y = 0;
+        npcPrimary.smile.visible = false;
+        npcTwin.group.visible = false;
+
+        // Apply Active Anomaly
+        if (currentAnomaly === 'giant_poster') {
+          posterMeshes[2].scale.set(1.95, 1.95, 1);
+          posterMeshes[2].position.y = 1.68;
+        } else if (currentAnomaly === 'upside_down_posters') {
+          posterMeshes.forEach(pg => { pg.rotation.z = Math.PI; });
+        } else if (currentAnomaly === 'dark_posters') {
+          const darkTex = makePosterTexture('dark_eye');
+          posterMeshes.forEach(pg => { pg.userData.artMat.map = darkTex; pg.userData.artMat.needsUpdate = true; });
+        } else if (currentAnomaly === 'smiling_man') {
+          npcPrimary.smile.visible = true;
+        } else if (currentAnomaly === 'tall_man') {
+          npcPrimary.group.scale.set(1.15, 1.52, 1.15);
+        } else if (currentAnomaly === 'tiny_man') {
+          npcPrimary.group.scale.set(0.52, 0.52, 0.52);
+        } else if (currentAnomaly === 'fast_man') {
+          npcState.speed = 4.9;
+        } else if (currentAnomaly === 'twin_men') {
+          npcTwin.group.visible = true;
+          npcTwin.group.position.set(npcState.x - 0.82, 0, npcState.z);
+        } else if (currentAnomaly === 'backward_man') {
+          npcPrimary.group.rotation.y = Math.PI;
+        } else if (currentAnomaly === 'wall_man') {
+          npcState.active = false;
+          npcPrimary.group.position.set(1.58, 0, -12.5);
+          npcPrimary.group.rotation.y = Math.PI / 2;
+        } else if (currentAnomaly === 'peeking_door') {
+          doorGroups[1].rotation.y = -0.28;
+          peekEyesGroup.visible = true;
+        } else if (currentAnomaly === 'tall_knobless_door') {
+          doorPanels[2].scale.set(1, 1.38, 0.48);
+          doorKnobs[2].visible = false;
+        } else if (currentAnomaly === 'rogue_cctv') {
+          cctvGroup.scale.set(1.9, 1.9, 1.9);
+          cctvLensMat.color.setHex(0xff1111);
+        } else if (currentAnomaly === 'vent_leak') {
+          ventStainMesh.visible = true;
+          ventDrops.forEach(d => { d.visible = true; });
+        } else if (currentAnomaly === 'shadow_figure') {
+          shadowFigureGroup.visible = true;
+        } else if (currentAnomaly === 'crooked_lights') {
+          mainCeilingPanels.forEach((p, idx) => { p.rotation.y = (idx % 2 === 0 ? 0.55 : -0.62); });
+        } else if (currentAnomaly === 'red_tactile') {
+          mainTactileMesh.material.map = redTactilePair.map;
+          mainTactileMesh.material.bumpMap = redTactilePair.bump;
+          mainTactileMesh.material.needsUpdate = true;
+          mainTactileMesh.rotation.z = 0.04;
+        } else if (currentAnomaly === 'altered_rules') {
+          rulesBoardMat.map = alteredRulesTex; rulesBoardMat.needsUpdate = true;
+        } else if (currentAnomaly === 'fake_exit8') {
+          exitSignMat.map.dispose();
+          exitSignMat.map = makeExitSignTexture(8);
+          exitSignMat.needsUpdate = true;
+        }
+      }
+
+      function unlockAnomaly(id) {
+        if (!id || discoveredSet.has(id)) return;
+        discoveredSet.add(id);
+        document.getElementById('hud-found-count').textContent = discoveredSet.size;
+        const info = ANOMALIES.find(a => a.id === id);
+        if (info) showToast(`📖 發現異常：${info.name}`);
+      }
+
+      function triggerSeamlessForward() {
+        if (currentAnomaly === null) {
+          setupLoop(exitNum + 1);
+        } else {
+          mistakes++;
+          sfx.reset();
+          setupLoop(0);
+        }
+        player.x -= CONN_SHIFT_X;
+        player.z += CORRIDOR_LEN;
+      }
+
+      function triggerSeamlessTurnback() {
+        if (currentAnomaly !== null) {
+          unlockAnomaly(currentAnomaly);
+          setupLoop(exitNum + 1);
+        } else {
+          mistakes++;
+          sfx.reset();
+          setupLoop(0);
+        }
+        player.x = -CONN_SHIFT_X - player.x;
+        player.z = -player.z;
+        player.yaw += Math.PI;
+      }
+
+      // =========================================================================
+      // 7. COLLISION, STAMINA & PER-FRAME SIMULATION
+      // =========================================================================
+      function clampToZCorridor(nx, nz) {
+        const m = 0.4;
+        const hw = HALF_W - m; // 1.8
+
+        if (nz >= -HALF_W && nz <= HALF_W && nx <= HALF_W) {
+          let cx = Math.max(-13.2 + m, Math.min(hw, nx));
+          let cz = Math.max(-hw, Math.min(hw, nz));
+          if (nz < -hw && nx >= -hw && nx <= hw) cz = nz;
+          return { x: cx, z: cz };
+        }
+        if (nz < -HALF_W && nz > -CORRIDOR_LEN + HALF_W) {
+          return { x: Math.max(-hw, Math.min(hw, nx)), z: nz };
+        }
+        const maxEndX = (exitNum >= 8) ? 20.0 : (13.2 - m);
+        let cx = Math.max(-hw, Math.min(maxEndX, nx));
+        let cz = Math.max(-CORRIDOR_LEN - hw, Math.min(-CORRIDOR_LEN + hw, nz));
+        if (nz > -CORRIDOR_LEN + hw && nx >= -hw && nx <= hw) cz = nz;
+        return { x: cx, z: cz };
+      }
+
+      function updateStaminaUI() {
+        const pct = Math.round(player.stamina);
+        document.getElementById('stamina-pct').textContent = `${pct}%`;
+        const bar = document.getElementById('stamina-bar');
+        bar.style.width = `${pct}%`;
+        bar.classList.toggle('stamina-exhausted', player.exhausted);
+
+        const stateEl = document.getElementById('stamina-state-text');
+        if (player.exhausted) {
+          stateEl.textContent = '喘氣疲勞'; stateEl.className = 'text-rose-400';
+        } else if (player.stamina < 40) {
+          stateEl.textContent = '偏低'; stateEl.className = 'text-amber-300';
+        } else {
+          stateEl.textContent = '充沛'; stateEl.className = 'text-emerald-400';
+        }
+
+        const ring = document.getElementById('sprint-ring');
+        ring.setAttribute('stroke-dashoffset', String(245 * (1 - player.stamina / 100)));
+        ring.setAttribute('stroke', player.exhausted ? '#ef4444' : '#facc15');
+        document.getElementById('sprint-btn').classList.toggle('exhausted', player.exhausted);
+        document.getElementById('sprint-btn-label').textContent = player.exhausted ? '喘氣中' : '奔跑';
+      }
+
+      function updateSimulation(dt) {
+        const now = clock.elapsedTime;
+
+        const fwdInput = (player.keys.w ? 1 : 0) - (player.keys.s ? 1 : 0) - player.joyY;
+        const strInput = (player.keys.d ? 1 : 0) - (player.keys.a ? 1 : 0) + player.joyX;
+        const moveMag = Math.min(1, Math.hypot(fwdInput, strInput));
+        const wantsSprint = (player.sprintBtnHeld || player.keys.shift) && moveMag > 0.1;
+
+        let isSprinting = false;
+        if (wantsSprint && !player.exhausted && player.stamina > 0) {
+          isSprinting = true;
+          player.stamina = Math.max(0, player.stamina - 30 * dt);
+          if (player.stamina <= 0) {
+            player.exhausted = true;
+            playPant(); pantCooldown = 1.0;
+          }
+        } else {
+          player.stamina = Math.min(100, player.stamina + 20 * dt);
+          if (player.exhausted && player.stamina >= 25) player.exhausted = false;
+          if (player.exhausted) {
+            pantCooldown -= dt;
+            if (pantCooldown <= 0) { playPant(); pantCooldown = 1.05; }
+          }
+        }
+        updateStaminaUI();
+
+        const moveSpeed = isSprinting ? 6.2 : (player.exhausted ? 2.5 : 3.8);
+        const sinY = Math.sin(player.yaw), cosY = Math.cos(player.yaw);
+
+        if (moveMag > 0.05 && !victoryTriggered) {
+          const dx = (-sinY * fwdInput + cosY * strInput) * moveSpeed * dt;
+          const dz = (-cosY * fwdInput - sinY * strInput) * moveSpeed * dt;
+          const clamped = clampToZCorridor(player.x + dx, player.z + dz);
+          player.x = clamped.x; player.z = clamped.z;
+
+          player.bobPhase += dt * (isSprinting ? 14 : 9.2);
+          const stepSign = Math.sin(player.bobPhase) >= 0 ? 1 : -1;
+          if (stepSign !== player.lastStepSign && stepSign === -1) {
+            playFootstep(isSprinting ? 0.06 : 0.038, isSprinting ? 128 : 104);
+          }
+          player.lastStepSign = stepSign;
+        }
+
+        if (player.z <= -1.2) hasEnteredMain = true;
+
+        // Exit 8 Staircase Height & Victory
+        if (exitNum >= 8 && player.z < -21.8 && player.x > 13.2) {
+          const stairT = Math.max(0, (player.x - 13.2) / 7.0);
+          player.y = stairT * 3.2;
+          if (player.x > 18.2 && !victoryTriggered) triggerVictory();
+        } else {
+          player.y = 0;
+        }
+
+        // Seamless Portals
+        if (!victoryTriggered) {
+          if (exitNum < 8 && player.z < -21.8 && player.x >= 5.5) triggerSeamlessForward();
+          else if (hasEnteredMain && player.z > -2.2 && player.x <= -5.5) triggerSeamlessTurnback();
+        }
+
+        // NPC Walking
+        if (npcState.active && npcPrimary.group.visible) {
+          npcState.z += npcState.speed * dt;
+          if (npcState.z > -0.8) {
+            npcPrimary.group.visible = false;
+            npcTwin.group.visible = false;
+            npcState.active = false;
+          } else {
+            npcPrimary.group.position.set(npcState.x, 0, npcState.z);
+            const freq = currentAnomaly === 'fast_man' ? 18 : 7.5;
+            npcState.stepPhase += dt * freq;
+            const sw = Math.sin(npcState.stepPhase) * 0.45;
+            npcPrimary.legL.rotation.x = sw; npcPrimary.legR.rotation.x = -sw;
+            npcPrimary.armL.rotation.x = -sw * 0.7; npcPrimary.armR.rotation.x = sw * 0.7;
+            if (currentAnomaly === 'twin_men') {
+              npcTwin.group.position.set(npcState.x - 0.82, 0, npcState.z);
+              npcTwin.legL.rotation.x = sw; npcTwin.legR.rotation.x = -sw;
+              npcTwin.armL.rotation.x = -sw * 0.7; npcTwin.armR.rotation.x = sw * 0.7;
+            }
+            if (currentAnomaly === 'smiling_man') {
+              npcPrimary.head.rotation.y = Math.atan2(player.x - npcState.x, player.z - npcState.z);
+            }
+          }
+        }
+
+        // Dynamic Per-Frame Visualized Anomalies
+        if (currentAnomaly === 'staring_eyes') {
+          const dz = Math.max(-1, Math.min(1, (player.z - POSTER_ZS[3]) / 5));
+          const newTex = makePosterTexture('portrait', dz * 7, Math.max(-3, Math.min(3, (player.y + 1.62 - 1.7) * 3)));
+          posterMeshes[3].userData.artMat.map.dispose();
+          posterMeshes[3].userData.artMat.map = newTex;
+          posterMeshes[3].userData.artMat.needsUpdate = true;
+        } else if (currentAnomaly === 'power_outage') {
+          if (!powerOutTriggered && player.z < -8.5) {
+            powerOutTriggered = true;
+            sfx.powerOut();
+            ambientLight.intensity = 0.04;
+            emergencyGreenLight.intensity = 0.55;
+            mainCeilingLights.forEach(l => { l.intensity = 0; });
+            mainCeilingPanelMats.forEach(m => m.color.setHex(0x1e293b));
+          }
+        } else if (currentAnomaly === 'light_flicker') {
+          const flick = Math.sin(now * 34) * Math.cos(now * 17) > -0.15 ? 1 : 0.08;
+          mainCeilingLights.forEach((l, i) => { l.intensity = (i % 2 === 0 ? flick : 0.52) * 0.52; });
+          mainCeilingPanelMats.forEach((m, i) => { if (i % 2 === 0) m.color.setHex(flick > 0.5 ? 0xfef08a : 0x1e293b); });
+          if (flick < 0.2 && Math.random() < 0.22) {
+            sfx.spark();
+            const targetP = mainCeilingPanels[2];
+            spawnLightSparks(0, 3.3, targetP.position.z);
+          }
+        } else if (currentAnomaly === 'door_knock') {
+          if (Math.abs(player.z - DOOR_ZS[0]) < 8.5) {
+            doorGroups[0].position.x = 2.18 + Math.sin(now * 70) * 0.055;
+            doorKnobs[0].position.y = 1.05 + Math.sin(now * 90) * 0.035;
+            knockCooldown -= dt;
+            if (knockCooldown <= 0) {
+              sfx.knock();
+              spawnDoorDustBurst(2.18, 1.25, DOOR_ZS[0]);
+              knockCooldown = 0.28;
+            }
+          } else {
+            doorGroups[0].position.x = 2.18;
+          }
+        } else if (currentAnomaly === 'ghost_steps') {
+          ghostStepTimer -= dt;
+          if (ghostStepTimer <= 0 && ghostStepIdx < ghostFootprints.length) {
+            ghostFootprints[ghostStepIdx].visible = true;
+            playFootstep(0.045, 78);
+            ghostStepIdx++;
+            ghostStepTimer = 0.35;
+          }
+        } else if (currentAnomaly === 'vent_leak') {
+          ventDrops.forEach(d => { d.position.y -= dt * 2.5; if (d.position.y < 0.05) d.position.y = 3.32; });
+        } else if (currentAnomaly === 'rogue_cctv') {
+          cctvGroup.lookAt(player.x, player.y + player.eyeHeight, player.z);
+        } else if (currentAnomaly === 'shadow_figure' && shadowFigureGroup.visible) {
+          if (Math.hypot(player.x - shadowFigureGroup.position.x, player.z - shadowFigureGroup.position.z) < 8.5) {
+            shadowFigureGroup.visible = false;
+          }
+        }
+
+        // Update Visual FX Particles (Dust, Shockwaves, Sparks)
+        for (let i = fxParticles.length - 1; i >= 0; i--) {
+          const p = fxParticles[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            fxParticlesGroup.remove(p.mesh);
+            p.mesh.material.dispose();
+            fxParticles.splice(i, 1);
+          } else {
+            const ratio = p.life / p.maxLife;
+            if (p.isRing) {
+              const s = 1 + (1 - ratio) * 3.8;
+              p.mesh.scale.set(s, s, 1);
+              p.mesh.material.opacity = ratio * 0.7;
+            } else {
+              p.vel.y -= (p.grav || 0) * dt;
+              p.mesh.position.addScaledVector(p.vel, dt);
+              p.mesh.material.opacity = ratio;
+            }
+          }
+        }
+
+        const ledRate = currentAnomaly === 'rogue_cctv' ? 14 : 2.5;
+        cctvLedMat.color.setHex(Math.floor(now * ledRate) % 2 === 0 ? 0xff2222 : 0x330000);
+
+        const bobOffset = moveMag > 0.05 ? Math.sin(player.bobPhase) * (isSprinting ? 0.055 : 0.036) : 0;
+        camera.position.set(player.x, player.y + player.eyeHeight + bobOffset, player.z);
+        camera.lookAt(
+          player.x - Math.sin(player.yaw) * Math.cos(player.pitch),
+          player.y + player.eyeHeight + bobOffset + Math.sin(player.pitch),
+          player.z - Math.cos(player.yaw) * Math.cos(player.pitch)
+        );
+      }
+
+      // =========================================================================
+      // 8. UI, LOGBOOK & MULTI-TOUCH CONTROLS
+      // =========================================================================
+      function triggerVictory() {
+        victoryTriggered = true;
+        sfx.victory();
+        const secs = Math.floor((Date.now() - startTime) / 1000);
+        document.getElementById('vic-time').textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+        document.getElementById('vic-mistakes').textContent = mistakes;
+        document.getElementById('vic-found').textContent = `${discoveredSet.size}/24`;
+        const modal = document.getElementById('victory-modal');
+        modal.classList.remove('hidden'); modal.classList.add('flex');
+      }
+
+      function renderLogbook() {
+        document.getElementById('logbook-sub').textContent = `已發現 ${discoveredSet.size} / 24 種異常`;
+        const grid = document.getElementById('logbook-grid');
+        grid.innerHTML = '';
+        ANOMALIES.forEach((a, idx) => {
+          const found = discoveredSet.has(a.id);
+          const card = document.createElement('div');
+          card.className = `p-3 rounded-2xl border ${found ? 'bg-slate-800/90 border-amber-400/40' : 'bg-slate-900/60 border-slate-800'}`;
+          card.innerHTML = `
+            <div class="text-xs font-black ${found ? 'text-amber-300' : 'text-slate-500'}">#${String(idx + 1).padStart(2, '0')} ${found ? a.name : '？？？'}</div>
+            <div class="text-[11px] mt-1 ${found ? 'text-slate-300' : 'text-slate-600'}">${found ? a.desc : '尚未在地下道中發現並成功回頭記錄此異常。'}</div>
+          `;
+          grid.appendChild(card);
+        });
+      }
+
+      function resetGame() {
+        victoryTriggered = false; mistakes = 0; startTime = Date.now();
+        player.x = -3.5; player.y = 0; player.z = 0;
+        player.yaw = -Math.PI / 2; player.pitch = 0;
+        player.stamina = 100; player.exhausted = false;
+        setupLoop(0);
+        document.getElementById('victory-modal').classList.add('hidden');
+        document.getElementById('victory-modal').classList.remove('flex');
+        showToast('已從 出口 0 重新出發（出口 0 必為正常通道）');
+      }
+
+      function setupInputs() {
+        const dom = renderer.domElement;
+        const knob = document.getElementById('joystick-knob');
+        const pointers = new Map();
+
+        dom.addEventListener('pointerdown', (e) => {
+          if (!gameStarted || victoryTriggered) return;
+          ensureAudio();
+          const isQ3 = (e.clientX < window.innerWidth / 2) && (e.clientY > window.innerHeight / 2);
+          pointers.set(e.pointerId, { mode: isQ3 ? 'move' : 'look', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY });
+          try { dom.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+
+        dom.addEventListener('pointermove', (e) => {
+          const p = pointers.get(e.pointerId);
+          if (!p) return;
+          if (p.mode === 'move') {
+            const maxR = 45;
+            const dx = Math.max(-maxR, Math.min(maxR, e.clientX - p.startX));
+            const dy = Math.max(-maxR, Math.min(maxR, e.clientY - p.startY));
+            player.joyX = dx / maxR; player.joyY = dy / maxR;
+            knob.style.transform = `translate(${dx}px, ${dy}px)`;
+          } else {
+            const dx = e.clientX - p.lastX, dy = e.clientY - p.lastY;
+            p.lastX = e.clientX; p.lastY = e.clientY;
+            player.yaw -= dx * 0.0055;
+            player.pitch = Math.max(-1.25, Math.min(1.25, player.pitch - dy * 0.0045));
+          }
+        });
+
+        function endPtr(e) {
+          const p = pointers.get(e.pointerId);
+          if (!p) return;
+          if (p.mode === 'move') { player.joyX = 0; player.joyY = 0; knob.style.transform = 'translate(0px, 0px)'; }
+          pointers.delete(e.pointerId);
+        }
+        dom.addEventListener('pointerup', endPtr);
+        dom.addEventListener('pointercancel', endPtr);
+
+        const sprintBtn = document.getElementById('sprint-btn');
+        sprintBtn.addEventListener('pointerdown', (e) => {
+          e.preventDefault(); e.stopPropagation(); ensureAudio();
+          player.sprintBtnHeld = true; sprintBtn.classList.add('holding');
+          try { sprintBtn.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+        function releaseSprint(e) { e.stopPropagation(); player.sprintBtnHeld = false; sprintBtn.classList.remove('holding'); }
+        sprintBtn.addEventListener('pointerup', releaseSprint);
+        sprintBtn.addEventListener('pointercancel', releaseSprint);
+
+        window.addEventListener('keydown', (e) => {
+          if (e.code === 'KeyW' || e.code === 'ArrowUp') player.keys.w = true;
+          if (e.code === 'KeyS' || e.code === 'ArrowDown') player.keys.s = true;
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') player.keys.a = true;
+          if (e.code === 'KeyD' || e.code === 'ArrowRight') player.keys.d = true;
+          if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') player.keys.shift = true;
+        });
+        window.addEventListener('keyup', (e) => {
+          if (e.code === 'KeyW' || e.code === 'ArrowUp') player.keys.w = false;
+          if (e.code === 'KeyS' || e.code === 'ArrowDown') player.keys.s = false;
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') player.keys.a = false;
+          if (e.code === 'KeyD' || e.code === 'ArrowRight') player.keys.d = false;
+          if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') player.keys.shift = false;
+        });
+
+        document.getElementById('btn-enter').onclick = () => {
+          ensureAudio(); gameStarted = true; startTime = Date.now();
+          document.getElementById('start-modal').classList.add('hidden');
+          document.getElementById('hud-top').classList.remove('hidden');
+          document.getElementById('joystick-ui').classList.remove('hidden');
+          document.getElementById('controls-hint').classList.remove('hidden');
+          sprintBtn.style.display = 'flex';
+          showToast('出口 0 必為正常通道，請仔細記住走廊原本的樣子！');
+        };
+        document.getElementById('btn-logbook').onclick = () => {
+          renderLogbook();
+          const m = document.getElementById('logbook-modal');
+          m.classList.remove('hidden'); m.classList.add('flex');
+        };
+        document.getElementById('btn-close-logbook').onclick = () => {
+          const m = document.getElementById('logbook-modal');
+          m.classList.add('hidden'); m.classList.remove('flex');
+        };
+        document.getElementById('btn-audio').onclick = (e) => {
+          soundEnabled = !soundEnabled;
+          e.currentTarget.textContent = soundEnabled ? '🔊' : '🔇';
+          if (humGain && audioCtx) humGain.gain.setTargetAtTime(soundEnabled ? 0.01 : 0, audioCtx.currentTime, 0.1);
+        };
+        document.getElementById('btn-restart').onclick = resetGame;
+        document.getElementById('btn-play-again').onclick = resetGame;
+      }
+
+      // =========================================================================
+      // 9. MAIN LOOP & INITIALIZATION
+      // =========================================================================
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        if (gameStarted) updateSimulation(dt);
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        const container = document.getElementById('canvas-container');
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x12171c);
+        scene.fog = new THREE.FogExp2(0x161c22, 0.022);
+
+        camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 75);
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 0.85;
+        container.appendChild(renderer.domElement);
+
+        clock = new THREE.Clock();
+        ambientLight = new THREE.AmbientLight(0xdbe4ec, 0.28);
+        scene.add(ambientLight);
+
+        buildCompactSeamlessCorridor();
+        setupLoop(0);
+        setupInputs();
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>
