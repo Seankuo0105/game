@@ -1,0 +1,1854 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D 台北捷運松山新店線駕駛模擬器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=JetBrains+Mono:wght@600;800&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1120;
+      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      z-index: 1;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .hud-panel {
+      background: rgba(15, 23, 42, 0.84);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .ctrl-btn {
+      transition: transform 0.1s ease, filter 0.15s ease, background-color 0.15s ease;
+    }
+    .ctrl-btn:active:not(:disabled) {
+      transform: scale(0.93);
+    }
+    .ctrl-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    #cab-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      transition: opacity 0.25s ease;
+    }
+    .cab-visor {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 18px;
+      background: linear-gradient(to bottom, rgba(15, 23, 42, 0.72), transparent);
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Free Camera Third-Quadrant Joystick & Non-overlapping Tools */
+    #freecam-controls-wrap {
+      position: fixed;
+      left: 16px;
+      bottom: 84px;
+      z-index: 18;
+      display: none;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    #freecam-joystick-zone {
+      width: 122px;
+      height: 122px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, rgba(15, 23, 42, 0.5) 100%);
+      border: 2px dashed rgba(52, 211, 153, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    #freecam-joystick-knob {
+      width: 42px;
+      height: 42px;
+      border-radius: 9999px;
+      background: rgba(52, 211, 153, 0.62);
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      transform: translate(0px, 0px);
+    }
+  </style>
+</head>
+<body class="text-white">
+
+  <!-- Full-Screen 3D WebGL Canvas -->
+  <div id="canvas-container"></div>
+
+  <!-- Subtle Cab Visor Overlay -->
+  <div id="cab-overlay" style="opacity: 0;">
+    <div class="cab-visor"></div>
+  </div>
+
+  <!-- Free Camera Controls (Cleanly Stacked, Zero Overlap) -->
+  <div id="freecam-controls-wrap">
+    <div class="hud-panel pointer-events-auto rounded-xl p-1.5 flex items-center gap-1.5">
+      <button id="btn-cam-up" class="ctrl-btn w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-black text-sm" title="視角上升 (E)">↑</button>
+      <button id="btn-cam-down" class="ctrl-btn w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-black text-sm" title="視角下降 (Q)">↓</button>
+      <button id="btn-cam-reset" class="ctrl-btn px-2.5 h-9 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs" title="重置自由視角">重置視角</button>
+    </div>
+    <div class="text-[11px] font-bold text-emerald-300 bg-slate-900/80 px-2.5 py-0.5 rounded-full border border-emerald-500/35">
+      第三象限：拖曳移動・其餘旋轉
+    </div>
+    <div id="freecam-joystick-zone">
+      <div id="freecam-joystick-knob"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- START MENU MODAL                                                      -->
+  <!-- ===================================================================== -->
+  <div id="start-modal" class="fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="hud-panel rounded-3xl p-6 sm:p-8 w-full max-w-lg border border-emerald-500/30">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-12 h-12 rounded-2xl bg-emerald-600 flex items-center justify-center text-2xl font-black shadow-lg shadow-emerald-600/30">G</div>
+        <div>
+          <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">台北捷運松山新店線 3D</h1>
+          <p class="text-xs sm:text-sm font-bold text-emerald-400">Taipei Metro Green Line Driving Simulator</p>
+        </div>
+      </div>
+
+      <p class="text-sm text-slate-300 mb-5 leading-relaxed">
+        完整收錄 G01 新店 ～ G19 松山共 19 座現代化寬敞車站。體驗尖峰時段百人候車與上下車人潮、雙座 3D 動態手扶梯與透明玻璃電梯離站、對向 AI 列車會車，以及終點站掉頭折返！
+      </p>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+        <button id="btn-start-songshan" class="ctrl-btn p-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-left shadow-lg shadow-emerald-600/25 border border-emerald-400/40">
+          <div class="text-xs font-bold text-emerald-100 mb-0.5">起點站：G19</div>
+          <div class="text-lg font-black text-white">松山站發車</div>
+          <div class="text-xs font-bold text-emerald-100 mt-1">開往 G01 新店 ➔</div>
+        </button>
+
+        <button id="btn-start-xindian" class="ctrl-btn p-4 rounded-2xl bg-teal-600 hover:bg-teal-500 text-left shadow-lg shadow-teal-600/25 border border-teal-400/40">
+          <div class="text-xs font-bold text-teal-100 mb-0.5">起點站：G01</div>
+          <div class="text-lg font-black text-white">新店站發車</div>
+          <div class="text-xs font-bold text-teal-100 mt-1">開往 G19 松山 ➔</div>
+        </button>
+      </div>
+
+      <div class="rounded-2xl bg-slate-800/75 border border-slate-700/70 p-3.5 text-xs text-slate-300">
+        <div class="font-bold text-emerald-400 mb-1.5">⌨️ 快捷鍵與觸控說明</div>
+        <div class="grid grid-cols-2 gap-y-1.5 gap-x-3">
+          <div><span class="mono px-1.5 py-0.5 rounded bg-slate-700 text-white">↑ / ↓</span> 加速 / 煞車</div>
+          <div><span class="mono px-1.5 py-0.5 rounded bg-slate-700 text-white">Space</span> 緊急煞車</div>
+          <div><span class="mono px-1.5 py-0.5 rounded bg-slate-700 text-white">O</span> 開門 / 關門</div>
+          <div><span class="mono px-1.5 py-0.5 rounded bg-slate-700 text-white">C</span> 切換 4 種視角</div>
+          <div><span class="mono px-1.5 py-0.5 rounded bg-slate-700 text-white">WASD / QE</span> 自由視角移動</div>
+          <div><span class="mono px-1.5 py-0.5 rounded bg-slate-700 text-white">H</span> 鳴笛</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOP HUD: ROUTE PROGRESS, STATION INFO & UTILITY BUTTONS               -->
+  <!-- ===================================================================== -->
+  <header id="hud-top" class="fixed top-2.5 left-2.5 right-2.5 z-20 pointer-events-none hidden flex-col gap-2">
+    <div class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="hud-panel pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center font-black text-sm shadow">G</div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span id="hud-direction" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">往新店</span>
+            <span id="hud-station-now" class="text-sm sm:text-base font-black text-white">G19 松山</span>
+          </div>
+          <div id="hud-next-station" class="text-[11px] font-bold text-slate-400">下一站：G18 南京三民</div>
+        </div>
+      </div>
+
+      <div class="hud-panel pointer-events-auto rounded-2xl p-1.5 flex items-center gap-1.5">
+        <button id="btn-camera" class="ctrl-btn px-3 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-emerald-300 flex items-center gap-1.5" title="切換視角 (C)">
+          <span>🎥</span><span id="hud-cam-name">駕駛室</span>
+        </button>
+        <button id="btn-sound" class="ctrl-btn w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm flex items-center justify-center" title="開關音效">🔊</button>
+        <button id="btn-menu" class="ctrl-btn px-2.5 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-300" title="重新選擇起點">選單</button>
+      </div>
+    </div>
+
+    <div class="w-full max-w-5xl mx-auto pointer-events-auto">
+      <div id="route-strip" class="hud-panel rounded-xl px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+    </div>
+  </header>
+
+  <!-- Toast Notification Banner -->
+  <div id="toast" class="fixed top-28 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div id="toast-text" class="hud-panel rounded-full px-4 py-1.5 text-xs sm:text-sm font-bold text-emerald-300 border border-emerald-500/40 whitespace-nowrap"></div>
+  </div>
+
+  <!-- Terminal Turnaround Floating Button -->
+  <div id="turnaround-wrap" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-25 hidden">
+    <button id="btn-turnaround" class="ctrl-btn px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm sm:text-base shadow-xl shadow-emerald-600/40 border border-emerald-300/50">
+      🔄 終點站掉頭折返
+    </button>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM HUD: SPEEDOMETER, STOP DISTANCE & DRIVING CONTROLS             -->
+  <!-- ===================================================================== -->
+  <footer id="hud-bottom" class="fixed bottom-2.5 left-2.5 right-2.5 z-20 pointer-events-none hidden justify-center">
+    <div class="hud-panel pointer-events-auto rounded-2xl px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 w-full max-w-4xl">
+      <div class="flex items-center gap-3">
+        <div class="flex items-baseline gap-1">
+          <span id="hud-speed" class="mono text-2xl sm:text-3xl font-black text-emerald-400 w-12 text-right">0</span>
+          <span class="text-[11px] font-bold text-slate-400">km/h</span>
+        </div>
+        <div class="h-7 w-px bg-slate-700"></div>
+        <div class="flex flex-col min-w-[110px]">
+          <div class="flex items-center justify-between text-[10px] font-bold text-slate-400 gap-2">
+            <span>距停車線</span>
+            <span id="hud-door-status" class="text-amber-300">門已關閉</span>
+          </div>
+          <div id="hud-dist" class="mono text-sm sm:text-base font-black text-white">0.0 m</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <button id="btn-accel" class="ctrl-btn px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center gap-1">
+          <span>▲</span><span>加速</span>
+        </button>
+        <button id="btn-brake" class="ctrl-btn px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black text-xs flex items-center gap-1">
+          <span>▼</span><span>煞車</span>
+        </button>
+        <button id="btn-ebrake" class="ctrl-btn px-2.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs" title="緊急煞車 (Space)">
+          緊急
+        </button>
+        <button id="btn-reverse" class="ctrl-btn px-2.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-black text-xs" title="切換倒車修正">
+          ◀ 倒車
+        </button>
+        <button id="btn-doors" class="ctrl-btn px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs flex items-center gap-1" disabled>
+          <span>🚪</span><span id="btn-doors-text">開門 (O)</span>
+        </button>
+        <button id="btn-horn" class="ctrl-btn px-2.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs" title="鳴笛 (H)">
+          📢
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. SONGSHAN-XINDIAN LINE (GREEN LINE) CONSTANTS & GEOMETRY SPEC
+      // =========================================================================
+      const STATIONS = [
+        { code: 'G01', name: '新店' },
+        { code: 'G02', name: '新店區公所' },
+        { code: 'G03', name: '七張' },
+        { code: 'G04', name: '大坪林' },
+        { code: 'G05', name: '景美' },
+        { code: 'G06', name: '萬隆' },
+        { code: 'G07', name: '公館' },
+        { code: 'G08', name: '台電大樓' },
+        { code: 'G09', name: '古亭' },
+        { code: 'G10', name: '中正紀念堂' },
+        { code: 'G11', name: '小南門' },
+        { code: 'G12', name: '西門' },
+        { code: 'G13', name: '北門' },
+        { code: 'G14', name: '中山' },
+        { code: 'G15', name: '松江南京' },
+        { code: 'G16', name: '南京復興' },
+        { code: 'G17', name: '台北小巨蛋' },
+        { code: 'G18', name: '南京三民' },
+        { code: 'G19', name: '松山' }
+      ];
+
+      const STATION_SPACING = 320;    // 320m between station centers
+      const STATION_HALF_LEN = 48;    // Station spans [stZ - 48, stZ + 48] = 96m
+      const TUNNEL_SPAN_LEN = STATION_SPACING - STATION_HALF_LEN * 2; // Strictly 224m between stations!
+
+      // Track & Spacious Station Layout
+      // Track A (dir = +1, 往松山, facing -Z) is at X = -3.2 -> Left Platform at X = -5.2 to -14.0 (side = -1)
+      // Track B (dir = -1, 往新店, facing +Z) is at X = +3.2 -> Right Platform at X = +5.2 to +14.0 (side = +1)
+      const TRACK_OFFSET_X = 3.2;
+      const PLATFORM_EDGE_X = 5.2;
+      const PLATFORM_OUTER_X = 14.0;
+      const STATION_WALL_X = 14.2;
+      const STATION_CEIL_Y = 9.5;
+      const CONCOURSE_Y = 9.2;
+
+      const DOOR_Z_OFFSETS = [-17, -9, -1, 7, 15]; // 5 synchronized train & PSD doors
+      const MAX_SPEED_MS = 22.22; // 80 km/h
+
+      function getStationZ(idx) {
+        return -idx * STATION_SPACING;
+      }
+
+      function getTrackX(dir) {
+        return dir === 1 ? -TRACK_OFFSET_X : TRACK_OFFSET_X;
+      }
+
+      function getPlatformSide(dir) {
+        return dir === 1 ? -1 : 1;
+      }
+
+      function getNearestStationIndex(z) {
+        const idx = Math.round(-z / STATION_SPACING);
+        return Math.max(0, Math.min(STATIONS.length - 1, idx));
+      }
+
+      // =========================================================================
+      // 2. WEB AUDIO SYNTHESIZED SFX (WITH MRT MOTOR HUM)
+      // =========================================================================
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      let audioCtx = null;
+      let motorOsc = null;
+      let motorGain = null;
+      let soundEnabled = true;
+
+      function ensureAudio() {
+        if (!soundEnabled || !AudioCtx) return null;
+        try {
+          if (!audioCtx) audioCtx = new AudioCtx();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          if (!motorOsc && audioCtx) {
+            motorOsc = audioCtx.createOscillator();
+            motorGain = audioCtx.createGain();
+            motorOsc.type = 'triangle';
+            motorOsc.frequency.value = 65;
+            motorGain.gain.value = 0;
+            motorOsc.connect(motorGain);
+            motorGain.connect(audioCtx.destination);
+            motorOsc.start();
+          }
+          return audioCtx;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function updateMotorSound(spd) {
+        if (!motorGain || !motorOsc || !audioCtx) return;
+        const absSpd = Math.abs(spd);
+        if (!soundEnabled || !gameStarted || absSpd < 0.2) {
+          motorGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+          return;
+        }
+        const ratio = Math.min(1, absSpd / MAX_SPEED_MS);
+        motorOsc.frequency.setTargetAtTime(75 + ratio * 230, audioCtx.currentTime, 0.08);
+        motorGain.gain.setTargetAtTime(0.015 + ratio * 0.025, audioCtx.currentTime, 0.08);
+      }
+
+      function playTone(freq, dur, type, vol) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(vol || 0.06, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      }
+
+      const sfx = {
+        horn: () => {
+          playTone(340, 0.35, 'sawtooth', 0.065);
+          playTone(425, 0.35, 'sawtooth', 0.055);
+        },
+        doorOpen: () => {
+          playTone(660, 0.14, 'sine', 0.065);
+          setTimeout(() => playTone(880, 0.2, 'sine', 0.065), 120);
+        },
+        doorClose: () => {
+          [880, 880, 880].forEach((f, i) => setTimeout(() => playTone(f, 0.09, 'square', 0.045), i * 160));
+        },
+        chime: () => {
+          playTone(587, 0.16, 'triangle', 0.065);
+          setTimeout(() => playTone(880, 0.25, 'triangle', 0.065), 150);
+        }
+      };
+
+      // =========================================================================
+      // 3. THREE.JS MATERIALS & SHARED PASSENGER GEOMETRIES (HIGH FPS)
+      // =========================================================================
+      let scene, camera, renderer, clock;
+      let MAT = {};
+      let tunnelPool = [];
+      let stationPool = [];
+      let playerTrainObj, aiTrainObj;
+
+      // Shared Passenger Geometries & Limited Material Palette
+      let PAX_GEO = {};
+      let PAX_SHIRT_MATS = [];
+      let PAX_PANTS_MATS = [];
+      let PAX_HAIR_MATS = [];
+      let PAX_BAG_MATS = [];
+      let PAX_HEAD_MAT = null;
+
+      function initMaterials() {
+        MAT = {
+          tunnelWall: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.92 }),
+          tunnelFloor: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 }),
+          railSteel: new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.35 }),
+          platformFloor: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 }),
+          safetyYellow: new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+          stationWall: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 }),
+          stationCeil: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.75 }),
+          portalConcrete: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 }),
+          concourseWall: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.8 }),
+          mrtGreen: new THREE.MeshStandardMaterial({ color: 0x008659, roughness: 0.38 }),
+          psdFrame: new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.45, roughness: 0.4 }),
+          glassPSD: new THREE.MeshStandardMaterial({
+            color: 0xbae6fd,
+            transparent: true,
+            opacity: 0.22,
+            roughness: 0.1,
+            metalness: 0.15,
+            depthWrite: false
+          }),
+          trainBody: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3, metalness: 0.2 }),
+          trainDark: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 }),
+          trainWindow: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.5 }),
+          clearWindshield: new THREE.MeshStandardMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0.12,
+            roughness: 0.05,
+            depthWrite: false
+          }),
+          lightStrip: new THREE.MeshBasicMaterial({ color: 0xffffff })
+        };
+
+        // Shared Geometries for 100+ 3D Passengers
+        PAX_GEO = {
+          torso: new THREE.BoxGeometry(0.36, 0.54, 0.22),
+          leg: new THREE.BoxGeometry(0.13, 0.52, 0.15),
+          head: new THREE.SphereGeometry(0.16, 8, 8),
+          hair: new THREE.BoxGeometry(0.33, 0.14, 0.33),
+          bag: new THREE.BoxGeometry(0.26, 0.32, 0.12)
+        };
+
+        PAX_HEAD_MAT = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.6 });
+        PAX_SHIRT_MATS = [0x2563eb, 0xef4444, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0x0ea5e9, 0xf97316, 0xe2e8f0, 0x334155]
+          .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
+        PAX_PANTS_MATS = [0x1e293b, 0x334155, 0x1d4ed8, 0x475569, 0x78350f]
+          .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
+        PAX_HAIR_MATS = [0x0f172a, 0x451a03, 0x713f12]
+          .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
+        PAX_BAG_MATS = [0x0f172a, 0x991b1b, 0x065f46, 0x1e40af, 0xb45309]
+          .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75 }));
+      }
+
+      function createStationSignTexture(code, name) {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#008659';
+        ctx.fillRect(0, 0, 512, 128);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 108, 512, 20);
+        ctx.font = '900 48px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${code}  ${name}`, 256, 56);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createDestTexture(text) {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(0, 0, 256, 64);
+        ctx.fillStyle = '#34d399';
+        ctx.font = '800 32px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 128, 34);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createPassenger3D() {
+        const g = new THREE.Group();
+        const shirtMat = PAX_SHIRT_MATS[Math.floor(Math.random() * PAX_SHIRT_MATS.length)];
+        const pantsMat = PAX_PANTS_MATS[Math.floor(Math.random() * PAX_PANTS_MATS.length)];
+        const hairMat = PAX_HAIR_MATS[Math.floor(Math.random() * PAX_HAIR_MATS.length)];
+
+        const legL = new THREE.Mesh(PAX_GEO.leg, pantsMat);
+        legL.position.set(-0.09, 0.26, 0);
+        g.add(legL);
+
+        const legR = new THREE.Mesh(PAX_GEO.leg, pantsMat);
+        legR.position.set(0.09, 0.26, 0);
+        g.add(legR);
+
+        const torso = new THREE.Mesh(PAX_GEO.torso, shirtMat);
+        torso.position.y = 0.78;
+        g.add(torso);
+
+        const head = new THREE.Mesh(PAX_GEO.head, PAX_HEAD_MAT);
+        head.position.y = 1.22;
+        g.add(head);
+
+        const hair = new THREE.Mesh(PAX_GEO.hair, hairMat);
+        hair.position.y = 1.33;
+        g.add(hair);
+
+        if (Math.random() < 0.55) {
+          const bag = new THREE.Mesh(PAX_GEO.bag, PAX_BAG_MATS[Math.floor(Math.random() * PAX_BAG_MATS.length)]);
+          bag.position.set(0, 0.78, -0.16);
+          g.add(bag);
+        }
+
+        // Slight realistic height variation
+        const scaleY = 0.92 + Math.random() * 0.16;
+        g.scale.set(1, scaleY, 1);
+        g.userData.legL = legL;
+        g.userData.legR = legR;
+        g.userData.bobPhase = Math.random() * Math.PI * 2;
+        return g;
+      }
+
+      // =========================================================================
+      // 4. INTER-STATION TUNNEL POOL (STRICTLY BETWEEN STATIONS, ZERO OVERLAP!)
+      // =========================================================================
+      function createInterStationTunnel() {
+        const g = new THREE.Group();
+        const len = TUNNEL_SPAN_LEN; // Strictly 224m (from stZ - 48 to nextStZ + 48)
+
+        const floor = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.4, len), MAT.tunnelFloor);
+        floor.position.y = -0.2;
+        g.add(floor);
+
+        const ceil = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.4, len), MAT.tunnelWall);
+        ceil.position.y = 6.0;
+        g.add(ceil);
+
+        [-5.6, 5.6].forEach(wx => {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6.2, len), MAT.tunnelWall);
+          wall.position.set(wx, 2.9, 0);
+          g.add(wall);
+        });
+
+        // Double tracks in tunnel
+        [-TRACK_OFFSET_X, TRACK_OFFSET_X].forEach(tx => {
+          [-0.72, 0.72].forEach(rx => {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, len), MAT.railSteel);
+            rail.position.set(tx + rx, 0.07, 0);
+            g.add(rail);
+          });
+        });
+
+        // Spaced ceiling tunnel lights
+        for (let lz = -len / 2 + 16; lz <= len / 2 - 16; lz += 28) {
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.1, 6.5), MAT.lightStrip);
+          lamp.position.set(0, 5.78, lz);
+          g.add(lamp);
+        }
+
+        g.visible = false;
+        scene.add(g);
+        return { group: g, spanIdx: -999 };
+      }
+
+      // =========================================================================
+      // 5. SPACIOUS MODERN TAIPEI MRT STATION (96m, 2 ESCALATORS + 2 ELEVATORS)
+      // =========================================================================
+      function createStationModule() {
+        const g = new THREE.Group();
+        const stLen = STATION_HALF_LEN * 2; // 96m
+
+        // Central Track Bed (X = -5.2 to +5.2)
+        const trackBed = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.4, stLen), MAT.tunnelFloor);
+        trackBed.position.y = -0.2;
+        g.add(trackBed);
+
+        // High Bright Station Ceiling (Y = 9.5, X = -14.4 to +14.4)
+        const stCeil = new THREE.Mesh(new THREE.BoxGeometry(28.8, 0.4, stLen), MAT.stationCeil);
+        stCeil.position.y = STATION_CEIL_Y + 0.2;
+        g.add(stCeil);
+
+        // Double tracks inside station
+        [-TRACK_OFFSET_X, TRACK_OFFSET_X].forEach(tx => {
+          [-0.72, 0.72].forEach(rx => {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, stLen), MAT.railSteel);
+            rail.position.set(tx + rx, 0.07, 0);
+            g.add(rail);
+          });
+        });
+
+        // Bright Overhead LED Light Strips & Point Lights
+        [-30, 0, 30].forEach(lz => {
+          const pl = new THREE.PointLight(0xffffff, 0.9, 58);
+          pl.position.set(0, 8.2, lz);
+          g.add(pl);
+        });
+        for (let lz = -40; lz <= 40; lz += 10) {
+          [-8.5, 0, 8.5].forEach(lx => {
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 4.2), MAT.lightStrip);
+            strip.position.set(lx, STATION_CEIL_Y - 0.02, lz);
+            g.add(strip);
+          });
+        }
+
+        // Portal Frames at Both Ends (Z = -48 and Z = +48) with wide center double-track opening
+        [-STATION_HALF_LEN, STATION_HALF_LEN].forEach(ez => {
+          // Left & Right side end-walls closing the platform ends cleanly
+          [-1, 1].forEach(side => {
+            const endWall = new THREE.Mesh(new THREE.BoxGeometry(9.2, STATION_CEIL_Y, 0.5), MAT.stationWall);
+            endWall.position.set(side * 9.8, STATION_CEIL_Y / 2, ez);
+            g.add(endWall);
+          });
+          // Upper header beam above the tunnel opening (Y = 5.8 to 9.5, X = -5.2 to +5.2)
+          const header = new THREE.Mesh(new THREE.BoxGeometry(10.8, STATION_CEIL_Y - 5.8, 0.5), MAT.portalConcrete);
+          header.position.set(0, 5.8 + (STATION_CEIL_Y - 5.8) / 2, ez);
+          g.add(header);
+        });
+
+        const signBoards = [];
+        const platforms = {};
+
+        // Build Both Wide Platforms: side = -1 (Left, X=-14.0..-5.2) & side = +1 (Right, X=+5.2..+14.0)
+        [-1, 1].forEach(side => {
+          const platW = PLATFORM_OUTER_X - PLATFORM_EDGE_X; // 8.8m wide!
+          const platCenterX = side * (PLATFORM_EDGE_X + platW / 2);
+
+          const plat = new THREE.Mesh(new THREE.BoxGeometry(platW, 1.1, stLen), MAT.platformFloor);
+          plat.position.set(platCenterX, 0.55, 0);
+          g.add(plat);
+
+          // Yellow Safety Line
+          const yellowLine = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.02, stLen), MAT.safetyYellow);
+          yellowLine.position.set(side * (PLATFORM_EDGE_X + 0.42), 1.11, 0);
+          g.add(yellowLine);
+
+          // Bright Outer Station Wall at X = ±14.2 + Green Stripe + Large Station Signs
+          const outerWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, STATION_CEIL_Y, stLen), MAT.stationWall);
+          outerWall.position.set(side * STATION_WALL_X, STATION_CEIL_Y / 2, 0);
+          g.add(outerWall);
+
+          const greenBand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, stLen), MAT.mrtGreen);
+          greenBand.position.set(side * (STATION_WALL_X - 0.22), 3.4, 0);
+          g.add(greenBand);
+
+          [-26, 0, 26].forEach(sz => {
+            const signMat = new THREE.MeshBasicMaterial({ map: createStationSignTexture('G01', '新店') });
+            const sign = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 1.45), signMat);
+            sign.position.set(side * (STATION_WALL_X - 0.25), 5.0, sz);
+            sign.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+            g.add(sign);
+            signBoards.push(sign);
+          });
+
+          // High-Transparency Glass Platform Screen Doors (PSD) at X = ±5.2
+          const psdX = side * (PLATFORM_EDGE_X + 0.08);
+          const doorPairs = [];
+          DOOR_Z_OFFSETS.forEach(dz => {
+            const leftLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 1.15), MAT.glassPSD);
+            leftLeaf.position.set(psdX, 2.18, dz - 0.58);
+            g.add(leftLeaf);
+
+            const rightLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 1.15), MAT.glassPSD);
+            rightLeaf.position.set(psdX, 2.18, dz + 0.58);
+            g.add(rightLeaf);
+
+            doorPairs.push({ left: leftLeaf, right: rightLeaf, baseZ: dz });
+          });
+
+          // Slim Stainless Steel PSD Posts + Clear Glass Partitions
+          [-21.5, -13, -5, 3, 11, 19.5].forEach(bz => {
+            const glassPart = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.15, 5.4), MAT.glassPSD);
+            glassPart.position.set(psdX, 2.18, bz);
+            g.add(glassPart);
+
+            const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 5.6), MAT.psdFrame);
+            topBar.position.set(psdX, 3.28, bz);
+            g.add(topBar);
+          });
+
+          // ===================================================================
+          // 2 LARGE 3D MOVING ESCALATORS + 2 TRANSPARENT GLASS ELEVATORS
+          // ===================================================================
+          // Escalator 1 (North end: z = -22 to -36, y = 1.1 to 9.2)
+          // Escalator 2 (South end: z = +22 to +36, y = 1.1 to 9.2)
+          const escalators = [];
+          const escConfigs = [
+            { x: side * 9.8, startZ: -22, endZ: -36, dirZ: -1 },
+            { x: side * 9.8, startZ: 22, endZ: 36, dirZ: 1 }
+          ];
+
+          escConfigs.forEach(cfg => {
+            const dz = Math.abs(cfg.endZ - cfg.startZ); // 14m
+            const dy = CONCOURSE_Y - 1.1;               // 8.1m
+            const slopeLen = Math.hypot(dz, dy);
+            const angle = Math.atan2(dy, dz) * (-cfg.dirZ);
+
+            [-0.95, 0.95].forEach(hx => {
+              const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.0, slopeLen), MAT.trainDark);
+              rail.position.set(cfg.x + hx, 1.1 + dy / 2 + 0.45, (cfg.startZ + cfg.endZ) / 2);
+              rail.rotation.x = angle;
+              g.add(rail);
+            });
+
+            // Enclosed Upper Concourse Box at top of escalator
+            const concourseBox = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.8, 9.0), MAT.concourseWall);
+            concourseBox.position.set(cfg.x, CONCOURSE_Y + 0.2, cfg.endZ + cfg.dirZ * 4.5);
+            g.add(concourseBox);
+
+            const steps = [];
+            const stepGeo = new THREE.BoxGeometry(1.7, 0.18, 0.55);
+            for (let s = 0; s < 18; s++) {
+              const step = new THREE.Mesh(stepGeo, MAT.railSteel);
+              step.userData.phase = s / 18;
+              g.add(step);
+              steps.push(step);
+            }
+            escalators.push({ ...cfg, steps });
+          });
+
+          // 2 Transparent Glass Elevators (at z = -12 and z = +12, near outer wall X = side * 12.1)
+          const elevators = [];
+          [-12, 12].forEach(ez => {
+            const ex = side * 12.1;
+            const shaftH = CONCOURSE_Y - 1.1 + 1.0;
+
+            const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.4, shaftH, 2.4), MAT.glassPSD);
+            shaft.position.set(ex, 1.1 + shaftH / 2, ez);
+            g.add(shaft);
+
+            [[-1.18, -1.18], [1.18, -1.18], [-1.18, 1.18], [1.18, 1.18]].forEach(([cx, cz]) => {
+              const col = new THREE.Mesh(new THREE.BoxGeometry(0.14, shaftH, 0.14), MAT.mrtGreen);
+              col.position.set(ex + cx, 1.1 + shaftH / 2, ez + cz);
+              g.add(col);
+            });
+
+            // Upper Concourse Housing Box for Elevator
+            const elevTopBox = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.6, 3.2), MAT.concourseWall);
+            elevTopBox.position.set(ex, CONCOURSE_Y + 0.1, ez);
+            g.add(elevTopBox);
+
+            const cab = new THREE.Group();
+            cab.position.set(ex, 1.1, ez);
+            const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.14, 2.15), MAT.stationCeil);
+            cabFloor.position.y = 0.07;
+            cab.add(cabFloor);
+            const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 2.15), MAT.mrtGreen);
+            cabRoof.position.y = 2.25;
+            cab.add(cabRoof);
+
+            const doorL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 1.0), MAT.glassPSD);
+            doorL.position.set(-side * 1.04, 1.12, -0.5);
+            cab.add(doorL);
+            const doorR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 1.0), MAT.glassPSD);
+            doorR.position.set(-side * 1.04, 1.12, 0.5);
+            cab.add(doorR);
+            g.add(cab);
+
+            elevators.push({
+              cab, doorL, doorR, x: ex, z: ez, y: 1.1,
+              doorOpen: 0, state: 'idle', timer: 0, riders: []
+            });
+          });
+
+          const paxGroup = new THREE.Group();
+          g.add(paxGroup);
+
+          platforms[side] = {
+            doorPairs,
+            doorOpenAmount: 0,
+            paxGroup,
+            queuePax: [],
+            alightingPax: [],
+            ambientPax: [],
+            escalators,
+            elevators
+          };
+        });
+
+        g.visible = false;
+        scene.add(g);
+        return { group: g, stationIdx: -1, signBoards, platforms };
+      }
+
+      // =========================================================================
+      // 6. SPECTACULAR RUSH-HOUR CROWD GENERATOR (45-65 QUEUING + 24-36 ALIGHTING)
+      // =========================================================================
+      function populatePlatformPassengers(stMod, side) {
+        const plat = stMod.platforms[side];
+        while (plat.paxGroup.children.length > 0) plat.paxGroup.remove(plat.paxGroup.children[0]);
+        plat.queuePax = [];
+        plat.alightingPax = [];
+        plat.ambientPax = [];
+        plat.elevators.forEach(el => {
+          el.riders = [];
+          el.state = 'idle';
+          el.y = 1.1;
+          el.cab.position.y = 1.1;
+          el.doorOpen = 0;
+        });
+
+        // 1. Double-line long queues at all 5 doors (8-12 pax per door => ~50 pax!)
+        DOOR_Z_OFFSETS.forEach(dz => {
+          const perDoor = 8 + Math.floor(Math.random() * 5); // 8 to 12
+          for (let i = 0; i < perDoor; i++) {
+            const lane = i % 2 === 0 ? -0.45 : 0.45;
+            const rank = Math.floor(i / 2);
+            const p = createPassenger3D();
+            p.position.set(
+              side * (PLATFORM_EDGE_X + 1.15 + rank * 0.62 + (Math.random() - 0.5) * 0.12),
+              1.1,
+              dz + lane + (Math.random() - 0.5) * 0.15
+            );
+            p.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+            p.userData.state = 'waiting';
+            p.userData.doorZ = dz;
+            p.userData.side = side;
+            p.userData.speed = 1.85 + Math.random() * 0.45;
+            p.userData.delay = 0.7 + rank * 0.48 + (i % 2) * 0.18;
+            plat.paxGroup.add(p);
+            plat.queuePax.push(p);
+          }
+        });
+
+        // 2. Ambient / Strolling Crowd on platform (12-16 extra per side => ~28 across station)
+        const ambientCount = 12 + Math.floor(Math.random() * 5);
+        for (let i = 0; i < ambientCount; i++) {
+          const p = createPassenger3D();
+          const px = side * (PLATFORM_EDGE_X + 4.8 + Math.random() * 3.0);
+          const pz = (Math.random() - 0.5) * 66;
+          p.position.set(px, 1.1, pz);
+          p.userData.walkDir = Math.random() < 0.5 ? 1 : -1;
+          p.userData.speed = 1.0 + Math.random() * 0.5;
+          p.userData.minZ = -34;
+          p.userData.maxZ = 34;
+          plat.paxGroup.add(p);
+          plat.ambientPax.push(p);
+        }
+      }
+
+      function spawnAlightingPassengers(stMod, side) {
+        const plat = stMod.platforms[side];
+        // 5-7 passengers per door across 5 doors => 25-35 alighting passengers!
+        DOOR_Z_OFFSETS.forEach(dz => {
+          const count = 5 + Math.floor(Math.random() * 3);
+          for (let i = 0; i < count; i++) {
+            const p = createPassenger3D();
+            p.position.set(side * (PLATFORM_EDGE_X - 0.35), 1.1, dz + (Math.random() - 0.5) * 0.5);
+            const r = Math.random();
+            let mode = 'escalator';
+            let targetIdx = dz < 0 ? 0 : 1;
+            if (r < 0.35) {
+              mode = 'elevator';
+              targetIdx = dz < 0 ? 0 : 1;
+            }
+            p.userData.mode = mode;
+            p.userData.targetIdx = targetIdx;
+            p.userData.phase = 'exitTrain';
+            p.userData.side = side;
+            p.userData.speed = 2.0 + Math.random() * 0.45;
+            p.userData.delay = i * 0.36 + Math.random() * 0.15;
+            p.userData.escProgress = 0;
+            plat.paxGroup.add(p);
+            plat.alightingPax.push(p);
+          }
+        });
+      }
+
+      // =========================================================================
+      // 7. 3-CAR MRT TRAIN BUILDER (HOLLOW UNOBSTRUCTED CAB, DOORS ON LOCAL -X)
+      // =========================================================================
+      function createMRTTrain(isPlayer) {
+        const group = new THREE.Group();
+        const carLen = 14.5;
+        const carW = 2.9;
+        const carH = 3.1;
+        const carZOffsets = [-15, 0, 15];
+        const trainDoors = [];
+
+        carZOffsets.forEach((cz, idx) => {
+          const car = new THREE.Group();
+          car.position.z = cz;
+
+          if (idx === 0) {
+            // Hollow lead cab for 100% unobstructed Driver Cab View
+            const rearLen = carLen - 3.4;
+            const rearBody = new THREE.Mesh(new THREE.BoxGeometry(carW, carH, rearLen), MAT.trainBody);
+            rearBody.position.set(0, 0.55 + carH / 2, 1.7);
+            car.add(rearBody);
+
+            const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(carW, 0.25, 3.4), MAT.trainDark);
+            cabFloor.position.set(0, 0.68, -carLen / 2 + 1.7);
+            car.add(cabFloor);
+
+            const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(carW, 0.22, 3.4), MAT.trainBody);
+            cabRoof.position.set(0, 0.55 + carH - 0.11, -carLen / 2 + 1.7);
+            car.add(cabRoof);
+
+            const lowNose = new THREE.Mesh(new THREE.BoxGeometry(carW, 1.15, 0.42), MAT.trainBody);
+            lowNose.position.set(0, 0.55 + 0.575, -carLen / 2 + 0.21);
+            car.add(lowNose);
+
+            const dash = new THREE.Mesh(new THREE.BoxGeometry(carW - 0.35, 0.42, 0.7), MAT.trainDark);
+            dash.position.set(0, 1.36, -carLen / 2 + 0.66);
+            car.add(dash);
+
+            [-carW / 2 + 0.08, carW / 2 - 0.08].forEach(px => {
+              const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.85, 0.14), MAT.trainDark);
+              pillar.position.set(px, 2.6, -carLen / 2 + 0.1);
+              car.add(pillar);
+
+              const sWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.15, 3.4), MAT.trainBody);
+              sWall.position.set(px, 0.55 + 0.575, -carLen / 2 + 1.7);
+              car.add(sWall);
+            });
+
+            const frontGlass = new THREE.Mesh(new THREE.PlaneGeometry(carW - 0.3, 1.65), MAT.clearWindshield);
+            frontGlass.position.set(0, 2.55, -carLen / 2 + 0.02);
+            frontGlass.rotation.y = Math.PI;
+            car.add(frontGlass);
+
+            const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+            [-0.85, 0.85].forEach(hx => {
+              const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.08), hlMat);
+              hl.position.set(hx, 1.15, -carLen / 2 - 0.03);
+              car.add(hl);
+            });
+
+            const destMat = new THREE.MeshBasicMaterial({ map: createDestTexture('G01 新店') });
+            const destBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.34), destMat);
+            destBoard.position.set(0, 3.46, -carLen / 2 - 0.04);
+            destBoard.rotation.y = Math.PI;
+            car.add(destBoard);
+            group.userData.destBoard = destBoard;
+
+            if (isPlayer) {
+              const beam = new THREE.PointLight(0xfffbeb, 1.15, 55);
+              beam.position.set(0, 2.0, -carLen / 2 - 4);
+              car.add(beam);
+            }
+          } else {
+            const body = new THREE.Mesh(new THREE.BoxGeometry(carW, carH, carLen), MAT.trainBody);
+            body.position.y = 0.55 + carH / 2;
+            car.add(body);
+          }
+
+          [-carW / 2 - 0.02, carW / 2 + 0.02].forEach(sx => {
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, carLen - 0.1), MAT.mrtGreen);
+            stripe.position.set(sx, 1.45, 0);
+            car.add(stripe);
+          });
+
+          [-carW / 2 - 0.01, carW / 2 + 0.01].forEach(sx => {
+            const win = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.95, carLen - 2.4), MAT.trainWindow);
+            win.position.set(sx, 2.45, idx === 0 ? 1.0 : 0);
+            car.add(win);
+          });
+
+          [-4.2, 4.2].forEach(bz => {
+            const bogie = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 2.4), MAT.trainDark);
+            bogie.position.set(0, 0.3, bz);
+            car.add(bogie);
+          });
+
+          group.add(car);
+        });
+
+        // Synchronized Train Doors on local -X (always faces outer platform in both directions!)
+        DOOR_Z_OFFSETS.forEach(dz => {
+          const leftD = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.0, 0.95), MAT.psdFrame);
+          leftD.position.set(-carW / 2 - 0.04, 1.7, dz - 0.48);
+          group.add(leftD);
+
+          const rightD = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.0, 0.95), MAT.psdFrame);
+          rightD.position.set(-carW / 2 - 0.04, 1.7, dz + 0.48);
+          group.add(rightD);
+
+          trainDoors.push({ left: leftD, right: rightD, baseZ: dz });
+        });
+
+        scene.add(group);
+        return { group, doors: trainDoors };
+      }
+
+      // =========================================================================
+      // 8. GAME STATE, FREE CAMERA & AI TRAIN STATE
+      // =========================================================================
+      let gameStarted = false;
+      let direction = -1; // +1: 往松山 (Track A, X=-3.2), -1: 往新店 (Track B, X=+3.2)
+      let trainZ = 0;
+      let speed = 0;
+      let reverseMode = false;
+      let doorsOpen = false;
+      let doorOpenAmount = 0;
+      let hasAlightedAtCurrentStation = false;
+      let servedStationIdx = -1;
+      let lastHighlightedStation = -1;
+      let arrivalChimedStation = -1;
+
+      let cameraMode = 0;
+      const CAM_NAMES = ['駕駛室', '自由視角', '月台車門', '車外追尾'];
+
+      const freeCam = {
+        relPos: new THREE.Vector3(-6.2, 3.4, 9.5),
+        yaw: -0.55,
+        pitch: -0.15,
+        joyX: 0,
+        joyY: 0,
+        keys: { w: false, s: false, a: false, d: false, q: false, e: false }
+      };
+
+      const input = { accel: false, brake: false, ebrake: false };
+
+      const aiState = {
+        active: false,
+        z: 0,
+        speed: 0,
+        stationIdx: 0,
+        phase: 'approaching',
+        timer: 0,
+        cooldown: 6
+      };
+
+      // =========================================================================
+      // 9. CORE GAMEPLAY FUNCTIONS
+      // =========================================================================
+      let toastTimeout = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-text').textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => { el.style.opacity = '0'; }, 3000);
+      }
+
+      function resetFreeCamera() {
+        const side = getPlatformSide(direction);
+        freeCam.relPos.set(side * 6.5, 3.6, direction * 11.0);
+        freeCam.yaw = direction === 1 ? -0.52 : Math.PI - 0.52;
+        freeCam.pitch = -0.16;
+      }
+
+      function syncTrainOrientation() {
+        const tx = getTrackX(direction);
+        playerTrainObj.group.position.set(tx, 0, trainZ);
+        playerTrainObj.group.rotation.y = direction === 1 ? 0 : Math.PI;
+        if (playerTrainObj.group.userData.destBoard) {
+          playerTrainObj.group.userData.destBoard.material.map = createDestTexture(
+            direction === 1 ? 'G19 松山' : 'G01 新店'
+          );
+          playerTrainObj.group.userData.destBoard.material.needsUpdate = true;
+        }
+        document.getElementById('hud-direction').textContent = direction === 1 ? '往松山' : '往新店';
+      }
+
+      function buildRouteStrip() {
+        const strip = document.getElementById('route-strip');
+        strip.innerHTML = '';
+        const list = direction === 1 ? STATIONS : [...STATIONS].reverse();
+        list.forEach((st, i) => {
+          const pill = document.createElement('div');
+          pill.className = 'flex items-center gap-1 shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-400';
+          pill.dataset.code = st.code;
+          pill.textContent = `${st.code} ${st.name}`;
+          strip.appendChild(pill);
+          if (i < list.length - 1) {
+            const sep = document.createElement('span');
+            sep.className = 'text-slate-600 text-[10px] shrink-0';
+            sep.textContent = '›';
+            strip.appendChild(sep);
+          }
+        });
+      }
+
+      function updateRouteStripHighlight(nearestIdx) {
+        const code = STATIONS[nearestIdx].code;
+        document.querySelectorAll('#route-strip [data-code]').forEach(p => {
+          if (p.dataset.code === code) {
+            p.className = 'flex items-center gap-1 shrink-0 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-600 text-white shadow';
+            p.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          } else {
+            p.className = 'flex items-center gap-1 shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-400';
+          }
+        });
+      }
+
+      function startGame(startStationIdx, dir) {
+        ensureAudio();
+        direction = dir;
+        trainZ = getStationZ(startStationIdx);
+        speed = 0;
+        reverseMode = false;
+        doorsOpen = false;
+        doorOpenAmount = 0;
+        hasAlightedAtCurrentStation = false;
+        servedStationIdx = -1;
+        lastHighlightedStation = -1;
+        arrivalChimedStation = -1;
+
+        aiState.active = false;
+        aiState.cooldown = 6;
+        aiTrainObj.group.visible = false;
+
+        stationPool.forEach(s => { s.stationIdx = -1; s.group.visible = false; });
+        tunnelPool.forEach(t => { t.spanIdx = -999; t.group.visible = false; });
+
+        gameStarted = true;
+        document.getElementById('start-modal').classList.add('hidden');
+        document.getElementById('hud-top').classList.remove('hidden');
+        document.getElementById('hud-top').classList.add('flex');
+        document.getElementById('hud-bottom').classList.remove('hidden');
+        document.getElementById('hud-bottom').classList.add('flex');
+        document.getElementById('turnaround-wrap').classList.add('hidden');
+        document.getElementById('btn-reverse').classList.remove('bg-indigo-600');
+        document.getElementById('btn-reverse').classList.add('bg-slate-700');
+
+        resetFreeCamera();
+        syncTrainOrientation();
+        buildRouteStrip();
+        updateCameraOverlay();
+        showToast(`已從 ${STATIONS[startStationIdx].code} ${STATIONS[startStationIdx].name} 發車，按 ▲加速 出發！`);
+      }
+
+      function performTurnaround() {
+        if (Math.abs(speed) > 0.1 || doorsOpen) return;
+        const nearestIdx = getNearestStationIndex(trainZ);
+        direction = -direction;
+        trainZ = getStationZ(nearestIdx);
+        reverseMode = false;
+        hasAlightedAtCurrentStation = false;
+        servedStationIdx = -1;
+        lastHighlightedStation = -1;
+        arrivalChimedStation = -1;
+
+        aiState.active = false;
+        aiTrainObj.group.visible = false;
+        aiState.cooldown = 6;
+
+        resetFreeCamera();
+        syncTrainOrientation();
+        buildRouteStrip();
+        document.getElementById('turnaround-wrap').classList.add('hidden');
+        showToast(`已掉頭折返！改由對面月台發車（${direction === 1 ? '往松山' : '往新店'}）`);
+      }
+
+      function toggleDoors() {
+        if (!gameStarted) return;
+        if (Math.abs(speed) > 0.15) {
+          showToast('⚠️ 請先完全停車再開啟車門');
+          return;
+        }
+        const nearestIdx = getNearestStationIndex(trainZ);
+        const dist = Math.abs(trainZ - getStationZ(nearestIdx));
+        if (dist > 7.5) {
+          showToast('⚠️ 請停妥在月台停車線 ±7.5m 內再開門');
+          return;
+        }
+
+        doorsOpen = !doorsOpen;
+        const stMod = stationPool.find(s => s.stationIdx === nearestIdx);
+        const platSide = getPlatformSide(direction);
+
+        if (doorsOpen) {
+          sfx.doorOpen();
+          if (!hasAlightedAtCurrentStation || servedStationIdx !== nearestIdx) {
+            hasAlightedAtCurrentStation = true;
+            servedStationIdx = nearestIdx;
+            if (stMod) spawnAlightingPassengers(stMod, platSide);
+            showToast(`🚪 ${STATIONS[nearestIdx].name}站 車門與月台門已開啟，尖峰人潮上下車中`);
+          } else {
+            showToast(`🚪 ${STATIONS[nearestIdx].name}站 車門已重新開啟`);
+          }
+        } else {
+          sfx.doorClose();
+          showToast('🚪 車門與月台門關閉中');
+        }
+      }
+
+      // =========================================================================
+      // 10. STRICT NON-OVERLAPPING WORLD STREAMING, CROWDS & AI TRAIN
+      // =========================================================================
+      function updateDynamicWorld() {
+        const nearest = getNearestStationIndex(trainZ);
+
+        // 1. Stream 3 nearest stations
+        const neededStations = [nearest - 1, nearest, nearest + 1].filter(i => i >= 0 && i < STATIONS.length);
+        stationPool.forEach(s => {
+          if (s.stationIdx !== -1 && !neededStations.includes(s.stationIdx)) {
+            s.stationIdx = -1;
+            s.group.visible = false;
+          }
+        });
+        neededStations.forEach(idx => {
+          if (stationPool.some(s => s.stationIdx === idx)) return;
+          const freeSlot = stationPool.find(s => s.stationIdx === -1);
+          if (!freeSlot) return;
+
+          freeSlot.stationIdx = idx;
+          freeSlot.group.position.z = getStationZ(idx);
+          freeSlot.group.visible = true;
+
+          const tex = createStationSignTexture(STATIONS[idx].code, STATIONS[idx].name);
+          freeSlot.signBoards.forEach(sb => {
+            sb.material.map = tex;
+            sb.material.needsUpdate = true;
+          });
+
+          populatePlatformPassengers(freeSlot, -1);
+          populatePlatformPassengers(freeSlot, 1);
+        });
+
+        // 2. Stream inter-station tunnel spans strictly between stations [idx .. idx+1]
+        // Span k connects Station k (Z = -k*320) to Station k+1 (Z = -(k+1)*320)
+        // Center of Span k is at Z = -k*320 - 160, length 224m => strictly outside [stZ-48, stZ+48]!
+        const neededSpans = [nearest - 1, nearest, nearest + 1].filter(k => k >= -1 && k <= STATIONS.length - 1);
+        tunnelPool.forEach(t => {
+          if (t.spanIdx !== -999 && !neededSpans.includes(t.spanIdx)) {
+            t.spanIdx = -999;
+            t.group.visible = false;
+          }
+        });
+        neededSpans.forEach(k => {
+          if (tunnelPool.some(t => t.spanIdx === k)) return;
+          const freeT = tunnelPool.find(t => t.spanIdx === -999);
+          if (!freeT) return;
+          freeT.spanIdx = k;
+          freeT.group.position.z = getStationZ(k) - STATION_SPACING / 2;
+          freeT.group.visible = true;
+        });
+      }
+
+      function animateWalkLegs(p, now, isWalking) {
+        if (!p.userData.legL) return;
+        const swing = isWalking ? Math.sin(now * 10 + p.userData.bobPhase) * 0.45 : 0;
+        p.userData.legL.rotation.x = swing;
+        p.userData.legR.rotation.x = -swing;
+      }
+
+      function updateStationFacilitiesAndPassengers(dt) {
+        const now = clock.elapsedTime;
+        stationPool.forEach(stMod => {
+          if (!stMod.group.visible) return;
+
+          [-1, 1].forEach(side => {
+            const plat = stMod.platforms[side];
+
+            // 1. Animate 2 Moving Escalators per platform
+            plat.escalators.forEach(esc => {
+              esc.steps.forEach(step => {
+                step.userData.phase = (step.userData.phase + dt * 0.2) % 1;
+                const t = step.userData.phase;
+                step.position.set(
+                  esc.x,
+                  1.1 + t * (CONCOURSE_Y - 1.1),
+                  esc.startZ + (esc.endZ - esc.startZ) * t
+                );
+              });
+            });
+
+            // 2. Idle Breathing for Waiting Passengers
+            plat.queuePax.forEach(p => {
+              if (p.userData.state === 'waiting') {
+                p.position.y = 1.1 + Math.sin(now * 2.8 + p.userData.bobPhase) * 0.02;
+                animateWalkLegs(p, now, false);
+              }
+            });
+
+            // 3. Strolling Ambient Crowd
+            plat.ambientPax.forEach(p => {
+              p.position.z += p.userData.walkDir * p.userData.speed * dt;
+              if (p.position.z > p.userData.maxZ) p.userData.walkDir = -1;
+              if (p.position.z < p.userData.minZ) p.userData.walkDir = 1;
+              p.rotation.y = p.userData.walkDir === 1 ? 0 : Math.PI;
+              animateWalkLegs(p, now, true);
+            });
+
+            // 4. Alighting Rush Passengers -> Escalators or Glass Elevators -> Upper Concourse
+            plat.alightingPax.forEach(p => {
+              const u = p.userData;
+              if (u.phase === 'done') return;
+              if (u.delay > 0) { u.delay -= dt; return; }
+
+              if (u.phase === 'exitTrain') {
+                const clearX = side * (PLATFORM_EDGE_X + 2.8);
+                const dx = clearX - p.position.x;
+                if (Math.abs(dx) < 0.2) {
+                  u.phase = 'walkToFacility';
+                } else {
+                  p.position.x += Math.sign(dx) * u.speed * dt;
+                  p.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
+                  animateWalkLegs(p, now, true);
+                }
+              } else if (u.phase === 'walkToFacility') {
+                const esc = plat.escalators[u.targetIdx];
+                const el = plat.elevators[u.targetIdx];
+                const targetX = u.mode === 'escalator' ? esc.x : side * (PLATFORM_EDGE_X + 4.8);
+                const targetZ = u.mode === 'escalator' ? esc.startZ : el.z;
+                const dx = targetX - p.position.x;
+                const dz = targetZ - p.position.z;
+                const dist = Math.hypot(dx, dz);
+                if (dist < 0.45) {
+                  u.phase = u.mode === 'escalator' ? 'ridingEscalator' : 'waitingElevator';
+                  u.escProgress = 0;
+                  animateWalkLegs(p, now, false);
+                } else {
+                  p.position.x += (dx / dist) * u.speed * dt;
+                  p.position.z += (dz / dist) * u.speed * dt;
+                  p.rotation.y = Math.atan2(dx, dz);
+                  animateWalkLegs(p, now, true);
+                }
+              } else if (u.phase === 'ridingEscalator') {
+                const esc = plat.escalators[u.targetIdx];
+                u.escProgress += dt * 0.2;
+                if (u.escProgress >= 1) {
+                  u.phase = 'enterConcourse';
+                } else {
+                  p.position.set(
+                    esc.x,
+                    1.1 + u.escProgress * (CONCOURSE_Y - 1.1),
+                    esc.startZ + (esc.endZ - esc.startZ) * u.escProgress
+                  );
+                }
+              } else if (u.phase === 'enterConcourse') {
+                const esc = plat.escalators[u.targetIdx];
+                p.position.z += esc.dirZ * u.speed * dt;
+                p.position.y = CONCOURSE_Y;
+                animateWalkLegs(p, now, true);
+                if (Math.abs(p.position.z - esc.endZ) >= 3.2) {
+                  u.phase = 'done';
+                  p.visible = false;
+                }
+              } else if (u.phase === 'enteringElevator') {
+                const el = plat.elevators[u.targetIdx];
+                const dx = el.x - p.position.x;
+                const dz = el.z - p.position.z;
+                const dist = Math.hypot(dx, dz);
+                if (dist < 0.35) {
+                  u.phase = 'inElevator';
+                  animateWalkLegs(p, now, false);
+                } else {
+                  p.position.x += (dx / dist) * u.speed * dt;
+                  p.position.z += (dz / dist) * u.speed * dt;
+                  animateWalkLegs(p, now, true);
+                }
+              } else if (u.phase === 'inElevator') {
+                const el = plat.elevators[u.targetIdx];
+                p.position.y = el.y + 0.14;
+              }
+            });
+
+            // 5. Update 2 Glass Elevators per platform
+            plat.elevators.forEach((el, eIdx) => {
+              const waiting = plat.alightingPax.filter(
+                p => p.userData.phase === 'waitingElevator' && p.userData.targetIdx === eIdx
+              );
+              if (el.state === 'idle' && waiting.length > 0) {
+                el.state = 'opening';
+              } else if (el.state === 'opening') {
+                el.doorOpen = Math.min(1, el.doorOpen + dt * 2.5);
+                if (el.doorOpen >= 1) {
+                  el.state = 'boarding';
+                  el.timer = 1.4;
+                  waiting.slice(0, 6).forEach(p => {
+                    p.userData.phase = 'enteringElevator';
+                    el.riders.push(p);
+                  });
+                }
+              } else if (el.state === 'boarding') {
+                el.timer -= dt;
+                if (el.riders.every(p => p.userData.phase === 'inElevator') && el.timer <= 0) {
+                  el.state = 'closing';
+                }
+              } else if (el.state === 'closing') {
+                el.doorOpen = Math.max(0, el.doorOpen - dt * 2.5);
+                if (el.doorOpen <= 0) el.state = 'rising';
+              } else if (el.state === 'rising') {
+                el.y = Math.min(CONCOURSE_Y, el.y + dt * 2.8);
+                if (el.y >= CONCOURSE_Y) {
+                  el.riders.forEach(p => { p.userData.phase = 'done'; p.visible = false; });
+                  el.riders = [];
+                  el.state = 'topWait';
+                  el.timer = 0.8;
+                }
+              } else if (el.state === 'topWait') {
+                el.timer -= dt;
+                if (el.timer <= 0) el.state = 'descending';
+              } else if (el.state === 'descending') {
+                el.y = Math.max(1.1, el.y - dt * 2.8);
+                if (el.y <= 1.1) el.state = 'idle';
+              }
+
+              el.cab.position.y = el.y;
+              const dOff = el.doorOpen * 0.72;
+              el.doorL.position.z = -0.5 - dOff;
+              el.doorR.position.z = 0.5 + dOff;
+            });
+          });
+        });
+      }
+
+      function updateAITrain(dt) {
+        const oppDir = -direction;
+        const oppTrackX = getTrackX(oppDir);
+        const oppSide = getPlatformSide(oppDir);
+
+        if (!aiState.active) {
+          aiState.cooldown -= dt;
+          if (aiState.cooldown <= 0) {
+            const nearest = getNearestStationIndex(trainZ);
+            aiState.stationIdx = nearest;
+            aiState.z = getStationZ(nearest) + oppDir * 135;
+            aiState.speed = 18;
+            aiState.phase = 'approaching';
+            aiState.active = true;
+            aiTrainObj.group.visible = true;
+            aiTrainObj.group.rotation.y = oppDir === 1 ? 0 : Math.PI;
+          }
+          return;
+        }
+
+        const stZ = getStationZ(aiState.stationIdx);
+        const stMod = stationPool.find(s => s.stationIdx === aiState.stationIdx);
+        const oppPlat = stMod ? stMod.platforms[oppSide] : null;
+
+        if (aiState.phase === 'approaching') {
+          const dist = Math.abs(aiState.z - stZ);
+          aiState.speed = Math.max(2.2, Math.min(18, dist * 0.35));
+          aiState.z -= oppDir * aiState.speed * dt;
+          if (dist < 1.2) {
+            aiState.z = stZ;
+            aiState.speed = 0;
+            aiState.phase = 'stopped';
+            aiState.timer = 4.5;
+          }
+        } else if (aiState.phase === 'stopped') {
+          aiState.timer -= dt;
+          const targetOpen = aiState.timer > 1.2 ? 1 : 0;
+          if (oppPlat) {
+            oppPlat.doorOpenAmount += (targetOpen - oppPlat.doorOpenAmount) * Math.min(1, dt * 5);
+            oppPlat.doorPairs.forEach(dp => {
+              dp.left.position.z = dp.baseZ - 0.58 - oppPlat.doorOpenAmount * 0.9;
+              dp.right.position.z = dp.baseZ + 0.58 + oppPlat.doorOpenAmount * 0.9;
+            });
+          }
+          aiTrainObj.doors.forEach(td => {
+            const amt = oppPlat ? oppPlat.doorOpenAmount : 0;
+            td.left.position.z = td.baseZ - 0.48 - amt * 0.85;
+            td.right.position.z = td.baseZ + 0.48 + amt * 0.85;
+          });
+          if (aiState.timer <= 0) aiState.phase = 'departing';
+        } else if (aiState.phase === 'departing') {
+          aiState.speed = Math.min(20, aiState.speed + 6 * dt);
+          aiState.z -= oppDir * aiState.speed * dt;
+          if (Math.abs(aiState.z - stZ) > 165) {
+            aiState.active = false;
+            aiTrainObj.group.visible = false;
+            aiState.cooldown = 10 + Math.random() * 8;
+          }
+        }
+
+        aiTrainObj.group.position.set(oppTrackX, 0, aiState.z);
+      }
+
+      // =========================================================================
+      // 11. CAMERA CONTROLLER (4 MODES + RELATIVE FREE CAMERA)
+      // =========================================================================
+      function updateCameraOverlay() {
+        document.getElementById('cab-overlay').style.opacity = cameraMode === 0 ? '1' : '0';
+        document.getElementById('hud-cam-name').textContent = CAM_NAMES[cameraMode];
+        document.getElementById('freecam-controls-wrap').style.display = cameraMode === 1 ? 'flex' : 'none';
+      }
+
+      function updateCamera(dt) {
+        const tx = getTrackX(direction);
+        const side = getPlatformSide(direction);
+
+        if (cameraMode === 0) {
+          camera.position.set(tx, 2.55, trainZ - direction * 21.1);
+          camera.lookAt(tx, 2.2, trainZ - direction * 85);
+        } else if (cameraMode === 1) {
+          const moveSpeed = 11.5 * dt;
+          const forward = new THREE.Vector3(-Math.sin(freeCam.yaw), 0, -Math.cos(freeCam.yaw));
+          const right = new THREE.Vector3(Math.cos(freeCam.yaw), 0, -Math.sin(freeCam.yaw));
+
+          const fwdInput = (freeCam.keys.w ? 1 : 0) - (freeCam.keys.s ? 1 : 0) - freeCam.joyY;
+          const rightInput = (freeCam.keys.d ? 1 : 0) - (freeCam.keys.a ? 1 : 0) + freeCam.joyX;
+          const upInput = (freeCam.keys.e ? 1 : 0) - (freeCam.keys.q ? 1 : 0);
+
+          freeCam.relPos.addScaledVector(forward, fwdInput * moveSpeed);
+          freeCam.relPos.addScaledVector(right, rightInput * moveSpeed);
+          freeCam.relPos.y = Math.max(1.2, Math.min(8.8, freeCam.relPos.y + upInput * 6.5 * dt));
+
+          camera.position.set(tx + freeCam.relPos.x, freeCam.relPos.y, trainZ + freeCam.relPos.z);
+          const lookTarget = new THREE.Vector3(
+            camera.position.x - Math.sin(freeCam.yaw) * Math.cos(freeCam.pitch),
+            camera.position.y + Math.sin(freeCam.pitch),
+            camera.position.z - Math.cos(freeCam.yaw) * Math.cos(freeCam.pitch)
+          );
+          camera.lookAt(lookTarget);
+        } else if (cameraMode === 2) {
+          camera.position.set(side * (PLATFORM_EDGE_X + 4.2), 2.8, trainZ + direction * 14);
+          camera.lookAt(tx + side * 2.2, 2.0, trainZ - direction * 4);
+        } else {
+          camera.position.set(tx + side * 4.5, 5.4, trainZ + direction * 34);
+          camera.lookAt(tx, 2.2, trainZ - direction * 12);
+        }
+      }
+
+      // =========================================================================
+      // 12. MAIN ANIMATION LOOP
+      // =========================================================================
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const now = clock.elapsedTime;
+
+        if (gameStarted) {
+          // 1. Train Physics & Door Safety Interlock
+          if (doorsOpen || doorOpenAmount > 0.05) {
+            speed = 0;
+          } else if (input.ebrake) {
+            speed = Math.abs(speed) < 0.4 ? 0 : speed - Math.sign(speed) * 16 * dt;
+          } else if (input.brake) {
+            speed = Math.abs(speed) < 0.25 ? 0 : speed - Math.sign(speed) * 8.5 * dt;
+          } else if (input.accel) {
+            if (reverseMode) {
+              speed = Math.max(-4.5, speed - 4.0 * dt);
+            } else {
+              speed = Math.min(MAX_SPEED_MS, speed + 4.8 * dt);
+            }
+          } else {
+            speed = Math.abs(speed) < 0.08 ? 0 : speed - Math.sign(speed) * 0.65 * dt;
+          }
+
+          updateMotorSound(speed);
+          trainZ -= direction * speed * dt;
+
+          const minZ = getStationZ(STATIONS.length - 1) - 25;
+          const maxZ = getStationZ(0) + 25;
+          if (trainZ < minZ) { trainZ = minZ; speed = 0; }
+          if (trainZ > maxZ) { trainZ = maxZ; speed = 0; }
+
+          playerTrainObj.group.position.set(getTrackX(direction), 0, trainZ);
+
+          // 2. Station Progress & Per-Stop Alighting Reset
+          const nearestIdx = getNearestStationIndex(trainZ);
+          if (hasAlightedAtCurrentStation && servedStationIdx !== -1) {
+            if (Math.abs(trainZ - getStationZ(servedStationIdx)) > 48) {
+              hasAlightedAtCurrentStation = false;
+              servedStationIdx = -1;
+            }
+          }
+
+          const nextIdx = Math.max(0, Math.min(STATIONS.length - 1, nearestIdx + direction));
+          const distToNearest = (trainZ - getStationZ(nearestIdx)) * direction;
+          if (Math.abs(distToNearest) < 60 && arrivalChimedStation !== nearestIdx && Math.abs(speed) > 2) {
+            arrivalChimedStation = nearestIdx;
+            sfx.chime();
+          }
+
+          // 3. Synchronize Train Doors, PSD & Boarding Rush
+          const targetDoor = doorsOpen ? 1 : 0;
+          doorOpenAmount += (targetDoor - doorOpenAmount) * Math.min(1, dt * 5.5);
+
+          playerTrainObj.doors.forEach(td => {
+            td.left.position.z = td.baseZ - 0.48 - doorOpenAmount * 0.85;
+            td.right.position.z = td.baseZ + 0.48 + doorOpenAmount * 0.85;
+          });
+
+          const stMod = stationPool.find(s => s.stationIdx === nearestIdx);
+          const platSide = getPlatformSide(direction);
+          if (stMod && Math.abs(distToNearest) < 12) {
+            const plat = stMod.platforms[platSide];
+            plat.doorOpenAmount = doorOpenAmount;
+            plat.doorPairs.forEach(dp => {
+              dp.left.position.z = dp.baseZ - 0.58 - doorOpenAmount * 0.9;
+              dp.right.position.z = dp.baseZ + 0.58 + doorOpenAmount * 0.9;
+            });
+
+            if (doorOpenAmount > 0.55) {
+              plat.queuePax.forEach(p => {
+                if (p.userData.state === 'seated') return;
+                p.userData.delay -= dt;
+                if (p.userData.delay > 0) return;
+                p.userData.state = 'boarding';
+                const targetX = platSide * (PLATFORM_EDGE_X - 0.85);
+                const dx = targetX - p.position.x;
+                const dz = p.userData.doorZ - p.position.z;
+                const d = Math.hypot(dx, dz);
+                if (d < 0.25) {
+                  p.userData.state = 'seated';
+                } else {
+                  p.position.x += (dx / d) * p.userData.speed * dt;
+                  p.position.z += (dz / d) * p.userData.speed * dt;
+                  animateWalkLegs(p, now, true);
+                }
+              });
+            } else if (doorOpenAmount < 0.08) {
+              plat.queuePax.forEach(p => {
+                if (p.userData.state === 'seated') p.visible = false;
+              });
+            }
+          }
+
+          // 4. Dynamic World, Facilities & Opposite AI Train
+          updateDynamicWorld();
+          updateStationFacilitiesAndPassengers(dt);
+          updateAITrain(dt);
+
+          // 5. Update HUD
+          document.getElementById('hud-speed').textContent = Math.round(Math.abs(speed) * 3.6);
+          document.getElementById('hud-station-now').textContent = `${STATIONS[nearestIdx].code} ${STATIONS[nearestIdx].name}`;
+          const isTerminal = (direction === 1 && nearestIdx === STATIONS.length - 1) || (direction === -1 && nearestIdx === 0);
+          document.getElementById('hud-next-station').textContent = isTerminal
+            ? '終點站（停妥關門後可掉頭折返）'
+            : `下一站：${STATIONS[nextIdx].code} ${STATIONS[nextIdx].name}`;
+
+          const distEl = document.getElementById('hud-dist');
+          distEl.textContent = `${distToNearest >= 0 ? '+' : ''}${distToNearest.toFixed(1)} m`;
+          distEl.className = Math.abs(distToNearest) <= 7.5
+            ? 'mono text-sm sm:text-base font-black text-emerald-400'
+            : 'mono text-sm sm:text-base font-black text-white';
+
+          const canOpenDoors = Math.abs(speed) < 0.15 && Math.abs(distToNearest) <= 7.5;
+          document.getElementById('btn-doors').disabled = !canOpenDoors && !doorsOpen;
+          document.getElementById('btn-doors-text').textContent = doorsOpen ? '關門 (O)' : '開門 (O)';
+          document.getElementById('hud-door-status').textContent = doorsOpen ? '門已開啟' : '門已關閉';
+
+          const showTurnaround = isTerminal && Math.abs(speed) < 0.15 && Math.abs(distToNearest) <= 7.5 && !doorsOpen && doorOpenAmount < 0.1;
+          document.getElementById('turnaround-wrap').classList.toggle('hidden', !showTurnaround);
+
+          if (lastHighlightedStation !== nearestIdx) {
+            lastHighlightedStation = nearestIdx;
+            updateRouteStripHighlight(nearestIdx);
+          }
+
+          updateCamera(dt);
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      // =========================================================================
+      // 13. INPUT BINDINGS (TOUCH, MOUSE, QUADRANT FREE CAM & KEYBOARD)
+      // =========================================================================
+      function bindHold(id, onDown, onUp) {
+        const el = document.getElementById(id);
+        el.addEventListener('pointerdown', (e) => { e.preventDefault(); onDown(); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => el.addEventListener(ev, onUp));
+      }
+
+      function setupControls() {
+        document.getElementById('btn-start-songshan').addEventListener('click', () => startGame(STATIONS.length - 1, -1));
+        document.getElementById('btn-start-xindian').addEventListener('click', () => startGame(0, 1));
+        document.getElementById('btn-menu').addEventListener('click', () => {
+          gameStarted = false;
+          updateMotorSound(0);
+          document.getElementById('start-modal').classList.remove('hidden');
+        });
+
+        bindHold('btn-accel', () => { input.accel = true; }, () => { input.accel = false; });
+        bindHold('btn-brake', () => { input.brake = true; }, () => { input.brake = false; });
+        bindHold('btn-ebrake', () => { input.ebrake = true; }, () => { input.ebrake = false; });
+
+        document.getElementById('btn-reverse').addEventListener('click', (e) => {
+          reverseMode = !reverseMode;
+          e.currentTarget.classList.toggle('bg-indigo-600', reverseMode);
+          e.currentTarget.classList.toggle('bg-slate-700', !reverseMode);
+          showToast(reverseMode ? '◀ 已切換為倒車檔（慢速修正）' : '▲ 已切換回前進檔');
+        });
+
+        document.getElementById('btn-doors').addEventListener('click', toggleDoors);
+        document.getElementById('btn-horn').addEventListener('click', () => sfx.horn());
+        document.getElementById('btn-turnaround').addEventListener('click', performTurnaround);
+
+        document.getElementById('btn-camera').addEventListener('click', () => {
+          cameraMode = (cameraMode + 1) % 4;
+          updateCameraOverlay();
+        });
+
+        document.getElementById('btn-sound').addEventListener('click', (e) => {
+          soundEnabled = !soundEnabled;
+          e.currentTarget.textContent = soundEnabled ? '🔊' : '🔇';
+          if (!soundEnabled) updateMotorSound(0);
+        });
+
+        document.getElementById('btn-cam-reset').addEventListener('click', resetFreeCamera);
+        bindHold('btn-cam-up', () => { freeCam.keys.e = true; }, () => { freeCam.keys.e = false; });
+        bindHold('btn-cam-down', () => { freeCam.keys.q = true; }, () => { freeCam.keys.q = false; });
+
+        const dom = renderer.domElement;
+        const knob = document.getElementById('freecam-joystick-knob');
+        const activePointers = new Map();
+
+        dom.addEventListener('pointerdown', (e) => {
+          if (!gameStarted || cameraMode !== 1) return;
+          const isThirdQuadrant = (e.clientX < window.innerWidth / 2) && (e.clientY > window.innerHeight / 2);
+          activePointers.set(e.pointerId, {
+            mode: isThirdQuadrant ? 'move' : 'look',
+            startX: e.clientX,
+            startY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY
+          });
+          try { dom.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+
+        dom.addEventListener('pointermove', (e) => {
+          const p = activePointers.get(e.pointerId);
+          if (!p) return;
+          if (p.mode === 'move') {
+            const maxR = 44;
+            const dx = Math.max(-maxR, Math.min(maxR, e.clientX - p.startX));
+            const dy = Math.max(-maxR, Math.min(maxR, e.clientY - p.startY));
+            freeCam.joyX = dx / maxR;
+            freeCam.joyY = dy / maxR;
+            knob.style.transform = `translate(${dx}px, ${dy}px)`;
+          } else {
+            const dx = e.clientX - p.lastX;
+            const dy = e.clientY - p.lastY;
+            p.lastX = e.clientX;
+            p.lastY = e.clientY;
+            freeCam.yaw -= dx * 0.0055;
+            freeCam.pitch = Math.max(-1.25, Math.min(1.25, freeCam.pitch - dy * 0.0045));
+          }
+        });
+
+        function endPointer(e) {
+          const p = activePointers.get(e.pointerId);
+          if (!p) return;
+          if (p.mode === 'move') {
+            freeCam.joyX = 0;
+            freeCam.joyY = 0;
+            knob.style.transform = 'translate(0px, 0px)';
+          }
+          activePointers.delete(e.pointerId);
+        }
+        dom.addEventListener('pointerup', endPointer);
+        dom.addEventListener('pointercancel', endPointer);
+
+        window.addEventListener('keydown', (e) => {
+          if (!gameStarted) return;
+          if (e.code === 'ArrowUp') input.accel = true;
+          if (e.code === 'ArrowDown') input.brake = true;
+          if (e.code === 'Space') { e.preventDefault(); input.ebrake = true; }
+
+          if (cameraMode === 1) {
+            if (e.code === 'KeyW') freeCam.keys.w = true;
+            if (e.code === 'KeyS') freeCam.keys.s = true;
+            if (e.code === 'KeyA') freeCam.keys.a = true;
+            if (e.code === 'KeyD') freeCam.keys.d = true;
+            if (e.code === 'KeyQ') freeCam.keys.q = true;
+            if (e.code === 'KeyE') freeCam.keys.e = true;
+          } else {
+            if (e.code === 'KeyW') input.accel = true;
+            if (e.code === 'KeyS') input.brake = true;
+          }
+
+          if (e.code === 'KeyO' && !e.repeat) toggleDoors();
+          if (e.code === 'KeyC' && !e.repeat) {
+            cameraMode = (cameraMode + 1) % 4;
+            updateCameraOverlay();
+          }
+          if (e.code === 'KeyH' && !e.repeat) sfx.horn();
+        });
+
+        window.addEventListener('keyup', (e) => {
+          if (e.code === 'ArrowUp' || e.code === 'KeyW') { input.accel = false; freeCam.keys.w = false; }
+          if (e.code === 'ArrowDown' || e.code === 'KeyS') { input.brake = false; freeCam.keys.s = false; }
+          if (e.code === 'KeyA') freeCam.keys.a = false;
+          if (e.code === 'KeyD') freeCam.keys.d = false;
+          if (e.code === 'KeyQ') freeCam.keys.q = false;
+          if (e.code === 'KeyE') freeCam.keys.e = false;
+          if (e.code === 'Space') input.ebrake = false;
+        });
+      }
+
+      // =========================================================================
+      // 14. INITIALIZATION ON WINDOW LOAD
+      // =========================================================================
+      window.onload = function () {
+        const container = document.getElementById('canvas-container');
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0b1120);
+        scene.fog = new THREE.Fog(0x0b1120, 65, 240);
+
+        camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 280);
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        container.appendChild(renderer.domElement);
+
+        clock = new THREE.Clock();
+
+        scene.add(new THREE.AmbientLight(0xf1f5f9, 0.8));
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.6));
+
+        initMaterials();
+        for (let i = 0; i < 3; i++) tunnelPool.push(createInterStationTunnel());
+        for (let i = 0; i < 3; i++) stationPool.push(createStationModule());
+
+        playerTrainObj = createMRTTrain(true);
+        aiTrainObj = createMRTTrain(false);
+        aiTrainObj.group.visible = false;
+
+        setupControls();
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>
