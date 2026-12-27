@@ -1,0 +1,1894 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>台北捷運全路網 3D 搭乘模擬器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&family=JetBrains+Mono:wght@600;800&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      z-index: 1;
+    }
+
+    canvas.webgl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass-light {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(226, 232, 240, 0.9);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+    }
+
+    .glass-dark {
+      background: rgba(15, 23, 42, 0.84);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    }
+
+    /* Quadrant 3 Virtual Joystick */
+    #joystick-ui {
+      position: fixed;
+      left: 22px;
+      bottom: 22px;
+      width: 126px;
+      height: 126px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 0%, rgba(15, 23, 42, 0.45) 100%);
+      border: 2px dashed rgba(255, 255, 255, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    #joystick-knob {
+      width: 46px;
+      height: 46px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.78);
+      border: 2px solid #0ea5e9;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      transform: translate(0px, 0px);
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .btn-pop {
+      transition: transform 0.1s ease, filter 0.15s ease;
+    }
+    .btn-pop:active { transform: scale(0.94); }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <!-- Full-Screen 3D WebGL Canvas -->
+  <div id="canvas-container"></div>
+
+  <!-- Quadrant 3 Joystick Visual -->
+  <div id="joystick-ui" class="hidden">
+    <div id="joystick-knob"></div>
+  </div>
+  <div id="controls-hint" class="hidden fixed left-6 bottom-[154px] z-15 pointer-events-none text-[11px] font-bold text-white/90 bg-slate-900/70 px-2.5 py-0.5 rounded-full border border-white/20">
+    左下拖曳移動・其餘轉視角
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- TOP HUD                                                               -->
+  <!-- ===================================================================== -->
+  <header id="hud-top" class="fixed top-2.5 left-2.5 right-2.5 z-20 pointer-events-none hidden">
+    <div class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <!-- Left: Station & Floor Info -->
+      <div class="glass-dark pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-3 text-white">
+        <div id="hud-line-badge" class="w-10 h-10 rounded-xl flex items-center justify-center font-black text-sm shadow shrink-0 bg-emerald-600">G</div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span id="hud-station-title" class="text-sm sm:text-base font-black truncate">G09 古亭</span>
+            <span id="hud-floor-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/25 text-sky-300 border border-sky-400/30">B2 月台層</span>
+          </div>
+          <div id="hud-train-info" class="text-[11px] font-bold text-slate-300 truncate max-w-[260px] sm:max-w-[380px]">
+            1月台：進站中・2月台：約 15 秒
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Map, Audio, Spawn Selector -->
+      <div class="glass-dark pointer-events-auto rounded-2xl p-1.5 flex items-center gap-1.5 text-white">
+        <button id="btn-map" class="btn-pop px-3 h-9 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold flex items-center gap-1">
+          <span>🗺️</span><span>路網圖</span>
+        </button>
+        <button id="btn-audio" class="btn-pop w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm flex items-center justify-center" title="開關音效">🔊</button>
+        <button id="btn-station-picker" class="btn-pop px-3 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1">
+          <span>🚉</span><span>選擇車站</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div id="toast-text" class="glass-dark text-emerald-300 text-xs sm:text-sm font-bold px-4 py-1.5 rounded-full border border-emerald-400/40 whitespace-nowrap"></div>
+  </div>
+
+  <!-- Floating Elevator Floor Panel -->
+  <div id="elevator-panel" class="fixed right-4 bottom-6 z-25 hidden">
+    <div class="glass-dark rounded-2xl p-3 text-white w-48 border border-sky-400/40">
+      <div class="text-xs font-black text-sky-300 mb-2 flex items-center justify-between">
+        <span>🛗 透明電梯樓層</span>
+        <span id="elev-status-text" class="text-[10px] text-slate-300">待機</span>
+      </div>
+      <div id="elev-buttons" class="flex flex-col gap-1.5"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SPAWN STATION SELECTOR MODAL                                          -->
+  <!-- ===================================================================== -->
+  <div id="spawn-modal" class="fixed inset-0 z-40 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div class="glass-light rounded-3xl p-5 sm:p-6 w-full max-w-2xl max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-2xl bg-sky-600 text-white flex items-center justify-center text-xl font-black shadow">🚇</div>
+          <div>
+            <h1 class="text-lg sm:text-xl font-black text-slate-800 leading-tight">台北捷運全路網 3D 搭乘模擬器</h1>
+            <p class="text-xs font-bold text-slate-500">選擇任一車站出發・全線列車自駕密集發車・可搭電梯／電扶梯轉乘</p>
+          </div>
+        </div>
+        <button id="btn-close-spawn" class="hidden btn-pop w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-black text-sm">✕</button>
+      </div>
+
+      <!-- Quick Transfer Hubs -->
+      <div class="mb-3">
+        <div class="text-[11px] font-bold text-slate-500 mb-1.5">⭐ 熱門轉乘樞紐（雙層月台 B2/B3 + 透明電梯）</div>
+        <div id="quick-hubs" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <!-- Line Tabs -->
+      <div id="line-tabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2 border-b border-slate-200 mb-2.5"></div>
+
+      <!-- Station Grid -->
+      <div id="station-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2 overflow-y-auto pr-1 flex-1 min-h-[180px]"></div>
+
+      <div class="mt-3 pt-2.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
+        <span>📱 左下第三象限移動・其餘拖曳轉視角（電腦支援 WASD）</span>
+        <span class="text-amber-600">🟠 中和新蘆線 2月台：往蘆洲／往迴龍交替發車</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LIVE NETWORK MAP MODAL                                                -->
+  <!-- ===================================================================== -->
+  <div id="map-modal" class="fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-md hidden items-center justify-center p-3 sm:p-5">
+    <div class="glass-dark rounded-3xl p-4 sm:p-5 w-full max-w-3xl text-white flex flex-col max-h-[90vh]">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-black text-white">🗺️ 台北捷運全路網即時動態圖</h2>
+          <p class="text-[11px] font-bold text-slate-400">即時顯示 6 條路線所有自主運行列車與玩家目前位置</p>
+        </div>
+        <button id="btn-close-map" class="btn-pop px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">關閉 ✕</button>
+      </div>
+      <div class="relative flex-1 bg-slate-950 rounded-2xl border border-slate-700/80 overflow-hidden min-h-[340px]">
+        <canvas id="network-map-canvas" class="w-full h-full block"></canvas>
+      </div>
+      <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-300">
+        <div class="flex flex-wrap items-center gap-3">
+          <span><span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:#c48c31"></span>BR 文湖</span>
+          <span><span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:#e3002c"></span>R 淡水信義</span>
+          <span><span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:#008659"></span>G 松山新店</span>
+          <span><span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:#f8b61c"></span>O 中和新蘆</span>
+          <span><span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:#0070bd"></span>BL 板南</span>
+          <span><span class="inline-block w-2.5 h-2.5 rounded-full mr-1" style="background:#ffdb00"></span>Y 環狀</span>
+        </div>
+        <div class="text-sky-300">⚪ 白點：運行中列車・🔵 藍圈：玩家位置</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. COMPLETE TAIPEI MRT 6-LINE NETWORK DATA & TRANSFER HUBS
+      // =========================================================================
+      const LINES = {
+        BR: {
+          id: 'BR', name: '文湖線', color: '#c48c31', hex: 0xc48c31,
+          stations: [
+            ['BR01','動物園'], ['BR02','木柵'], ['BR03','萬芳社區'], ['BR04','萬芳醫院'],
+            ['BR05','辛亥'], ['BR06','麟光'], ['BR07','六張犁'], ['BR08','科技大樓'],
+            ['BR09','大安'], ['BR10','忠孝復興'], ['BR11','南京復興'], ['BR12','中山國中'],
+            ['BR13','松山機場'], ['BR14','大直'], ['BR15','劍南路'], ['BR16','西湖'],
+            ['BR17','港墘'], ['BR18','文德'], ['BR19','內湖'], ['BR20','大湖公園'],
+            ['BR21','葫洲'], ['BR22','東湖'], ['BR23','南港軟體園區'], ['BR24','南港展覽館']
+          ]
+        },
+        R: {
+          id: 'R', name: '淡水信義線', color: '#e3002c', hex: 0xe3002c,
+          stations: [
+            ['R02','象山'], ['R03','台北101/世貿'], ['R04','信義安和'], ['R05','大安'],
+            ['R06','大安森林公園'], ['R07','東門'], ['R08','中正紀念堂'], ['R09','台大醫院'],
+            ['R10','台北車站'], ['R11','中山'], ['R12','雙連'], ['R13','民權西路'],
+            ['R14','圓山'], ['R15','劍潭'], ['R16','士林'], ['R17','芝山'],
+            ['R18','明德'], ['R19','石牌'], ['R20','唭哩岸'], ['R21','奇岩'],
+            ['R22','北投'], ['R23','復興崗'], ['R24','忠義'], ['R25','關渡'],
+            ['R26','竹圍'], ['R27','紅樹林'], ['R28','淡水']
+          ]
+        },
+        G: {
+          id: 'G', name: '松山新店線', color: '#008659', hex: 0x008659,
+          stations: [
+            ['G01','新店'], ['G02','新店區公所'], ['G03','七張'], ['G04','大坪林'],
+            ['G05','景美'], ['G06','萬隆'], ['G07','公館'], ['G08','台電大樓'],
+            ['G09','古亭'], ['G10','中正紀念堂'], ['G11','小南門'], ['G12','西門'],
+            ['G13','北門'], ['G14','中山'], ['G15','松江南京'], ['G16','南京復興'],
+            ['G17','台北小巨蛋'], ['G18','南京三民'], ['G19','松山']
+          ]
+        },
+        O: {
+          id: 'O', name: '中和新蘆線', color: '#f8b61c', hex: 0xf8b61c,
+          // Trunk: index 0..11 (O01..O12), Huilong branch: 12..20 (O13..O21), Luzhou branch: 21..25 (O50..O54)
+          stations: [
+            ['O01','南勢角'], ['O02','景安'], ['O03','永安市場'], ['O04','頂溪'],
+            ['O05','古亭'], ['O06','東門'], ['O07','忠孝新生'], ['O08','松江南京'],
+            ['O09','行天宮'], ['O10','中山國小'], ['O11','民權西路'], ['O12','大橋頭'],
+            // Huilong branch
+            ['O13','台北橋'], ['O14','菜寮'], ['O15','三重'], ['O16','先嗇宮'],
+            ['O17','頭前庄'], ['O18','新莊'], ['O19','輔大'], ['O20','丹鳳'], ['O21','迴龍'],
+            // Luzhou branch
+            ['O50','三重國小'], ['O51','三和國中'], ['O52','徐匯中學'], ['O53','三民高中'], ['O54','蘆洲']
+          ]
+        },
+        BL: {
+          id: 'BL', name: '板南線', color: '#0070bd', hex: 0x0070bd,
+          stations: [
+            ['BL01','頂埔'], ['BL02','永寧'], ['BL03','土城'], ['BL04','海山'],
+            ['BL05','亞東醫院'], ['BL06','府中'], ['BL07','板橋'], ['BL08','新埔'],
+            ['BL09','江子翠'], ['BL10','龍山寺'], ['BL11','西門'], ['BL12','台北車站'],
+            ['BL13','善導寺'], ['BL14','忠孝新生'], ['BL15','忠孝復興'], ['BL16','忠孝敦化'],
+            ['BL17','國父紀念館'], ['BL18','市政府'], ['BL19','永春'], ['BL20','後山埤'],
+            ['BL21','昆陽'], ['BL22','南港'], ['BL23','南港展覽館']
+          ]
+        },
+        Y: {
+          id: 'Y', name: '環狀線', color: '#ffdb00', hex: 0xffdb00,
+          stations: [
+            ['Y07','大坪林'], ['Y08','十四張'], ['Y09','秀朗橋'], ['Y10','景平'],
+            ['Y11','景安'], ['Y12','中和'], ['Y13','橋和'], ['Y14','中原'],
+            ['Y15','板新'], ['Y16','板橋'], ['Y17','新埔民生'], ['Y18','頭前庄'],
+            ['Y19','幸福'], ['Y20','新北產業園區']
+          ]
+        }
+      };
+
+      // Orange line route index sequences
+      const O_HUILONG_ROUTE = [0,1,2,3,4,5,6,7,8,9,10,11, 12,13,14,15,16,17,18,19,20];
+      const O_LUZHOU_ROUTE  = [0,1,2,3,4,5,6,7,8,9,10,11, 21,22,23,24,25];
+
+      // Real Transfer Station Mapping (code -> partner { lineId, code })
+      const TRANSFER_PAIRS = [
+        ['R10', 'BL12'], ['G12', 'BL11'], ['R08', 'G10'], ['G09', 'O05'],
+        ['G15', 'O08'],  ['R11', 'G14'],  ['R13', 'O11'], ['R07', 'O06'],
+        ['R05', 'BR09'], ['BL14', 'O07'], ['BL15', 'BR10'], ['G16', 'BR11'],
+        ['BL23', 'BR24'], ['G04', 'Y07'], ['O02', 'Y11'], ['BL07', 'Y16'],
+        ['BL08', 'Y17'], ['O17', 'Y18']
+      ];
+
+      const STATION_BY_CODE = {};
+      Object.values(LINES).forEach(line => {
+        line.stations.forEach(([code, name], idx) => {
+          STATION_BY_CODE[code] = { lineId: line.id, idx, code, name, transfer: null };
+        });
+      });
+      TRANSFER_PAIRS.forEach(([a, b]) => {
+        if (STATION_BY_CODE[a] && STATION_BY_CODE[b]) {
+          STATION_BY_CODE[a].transfer = b;
+          STATION_BY_CODE[b].transfer = a;
+        }
+      });
+
+      function isOrangeTrunk(code) {
+        const s = STATION_BY_CODE[code];
+        return s && s.lineId === 'O' && s.idx <= 11;
+      }
+
+      // =========================================================================
+      // 2. AUTONOMOUS FULL-NETWORK TRAIN SIMULATION (60+ TRAINS)
+      // =========================================================================
+      const TRAVEL_TIME = 16.0; // seconds between consecutive stations
+      const DWELL_TIME = 11.0;  // seconds stopped with doors open
+      const bgTrains = [];
+
+      function buildRouteArray(lineId, branch) {
+        if (lineId === 'O') return branch === 'luzhou' ? O_LUZHOU_ROUTE : O_HUILONG_ROUTE;
+        return LINES[lineId].stations.map((_, i) => i);
+      }
+
+      function getTrainDestination(t) {
+        const route = t.route;
+        const endIdx = t.dir === 1 ? route[route.length - 1] : route[0];
+        const st = LINES[t.lineId].stations[endIdx];
+        return `往 ${st[1]}`;
+      }
+
+      function initAutonomousNetwork() {
+        bgTrains.length = 0;
+        let tid = 1;
+
+        Object.keys(LINES).forEach(lineId => {
+          if (lineId === 'O') {
+            // Strict alternating Luzhou & Huilong trains on Orange Line!
+            // Spawn 16 trains evenly staggered, alternating branch
+            const total = 16;
+            for (let i = 0; i < total; i++) {
+              const branch = (i % 2 === 0) ? 'luzhou' : 'huilong';
+              const route = buildRouteArray('O', branch);
+              const dir = (i % 4 < 2) ? 1 : -1;
+              const routePos = Math.floor((i / total) * (route.length - 1));
+              bgTrains.push({
+                id: tid++, lineId: 'O', branch, route, dir,
+                routeIdx: routePos,
+                state: (i % 3 === 0) ? 'DWELL' : 'TRAVEL',
+                timer: (i * 3.7) % DWELL_TIME,
+                progress: (i * 0.27) % 1
+              });
+            }
+          } else {
+            const route = buildRouteArray(lineId, null);
+            const count = Math.max(8, Math.floor(route.length * 0.6));
+            for (let i = 0; i < count; i++) {
+              const dir = (i % 2 === 0) ? 1 : -1;
+              const routePos = Math.floor((i / count) * (route.length - 1));
+              bgTrains.push({
+                id: tid++, lineId, branch: null, route, dir,
+                routeIdx: routePos,
+                state: (i % 3 === 0) ? 'DWELL' : 'TRAVEL',
+                timer: (i * 4.1) % DWELL_TIME,
+                progress: (i * 0.31) % 1
+              });
+            }
+          }
+        });
+      }
+
+      function stepAutonomousNetwork(dt) {
+        for (let i = 0; i < bgTrains.length; i++) {
+          const t = bgTrains[i];
+          if (t.state === 'DWELL') {
+            t.timer -= dt;
+            if (t.timer <= 0) {
+              // Check terminal turnaround
+              if (t.dir === 1 && t.routeIdx >= t.route.length - 1) t.dir = -1;
+              else if (t.dir === -1 && t.routeIdx <= 0) t.dir = 1;
+              t.state = 'TRAVEL';
+              t.progress = 0;
+            }
+          } else {
+            t.progress += dt / TRAVEL_TIME;
+            if (t.progress >= 1) {
+              t.routeIdx += t.dir;
+              t.progress = 0;
+              t.state = 'DWELL';
+              t.timer = DWELL_TIME;
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // 3. WEB AUDIO SYNTHESIZED MRT CHIMES, DOOR BEEP & MOTOR HUM
+      // =========================================================================
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      let audioCtx = null;
+      let soundEnabled = true;
+      let motorOsc = null, motorGain = null;
+
+      function ensureAudio() {
+        if (!soundEnabled || !AudioCtx) return null;
+        try {
+          if (!audioCtx) audioCtx = new AudioCtx();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          if (!motorOsc && audioCtx) {
+            motorOsc = audioCtx.createOscillator();
+            motorGain = audioCtx.createGain();
+            motorOsc.type = 'triangle';
+            motorOsc.frequency.value = 80;
+            motorGain.gain.value = 0;
+            motorOsc.connect(motorGain);
+            motorGain.connect(audioCtx.destination);
+            motorOsc.start();
+          }
+          return audioCtx;
+        } catch (e) { return null; }
+      }
+
+      function playTone(freq, dur, type = 'sine', vol = 0.05) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      }
+
+      const sfx = {
+        doorOpen: () => {
+          playTone(660, 0.14, 'sine', 0.055);
+          setTimeout(() => playTone(880, 0.18, 'sine', 0.055), 110);
+        },
+        doorWarn: () => {
+          [920, 920, 920].forEach((f, i) => setTimeout(() => playTone(f, 0.08, 'square', 0.035), i * 180));
+        },
+        elevDing: () => {
+          playTone(784, 0.16, 'triangle', 0.06);
+          setTimeout(() => playTone(1046, 0.22, 'triangle', 0.06), 130);
+        }
+      };
+
+      function updateMotorAudio(speedRatio) {
+        if (!motorGain || !motorOsc || !audioCtx) return;
+        if (!soundEnabled || speedRatio < 0.05) {
+          motorGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1);
+          return;
+        }
+        motorOsc.frequency.setTargetAtTime(85 + speedRatio * 210, audioCtx.currentTime, 0.1);
+        motorGain.gain.setTargetAtTime(0.014 + speedRatio * 0.022, audioCtx.currentTime, 0.1);
+      }
+
+      // =========================================================================
+      // 4. THREE.JS SCENE, SHARED MATERIALS & GEOMETRIES
+      // =========================================================================
+      let scene, camera, renderer, clock;
+      let worldRoot, tunnelGroup, trainsGroup, npcGroup;
+      let MAT = {};
+      let PAX_GEO = {}, PAX_SHIRTS = [], PAX_PANTS = [], PAX_HEAD_MAT = null;
+
+      // Platform & Train Dimensions
+      const PLAT_HALF_W = 4.6;   // Island platform X ∈ [-4.6, +4.6]
+      const PLAT_HALF_L = 30.0;  // Station length Z ∈ [-30, +30]
+      const TRACK_X = 6.25;      // Platform 1 track at X = -6.25, Platform 2 track at X = +6.25
+      const DOOR_Z = [-12.0, -4.0, 4.0, 12.0]; // 4 wide doors aligned with 3-car walkthrough train
+      const B1_Y = 6.0;
+      const B2_Y = 0.0;
+      const B3_Y = -6.0;
+
+      function initMaterials() {
+        MAT = {
+          floorLight: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 }),
+          floorConcourse: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 }),
+          wallWhite: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 }),
+          ceilWhite: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 }),
+          yellowLine: new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+          trackBed: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 }),
+          rail: new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.35 }),
+          tunnelWall: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 }),
+          psdFrame: new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.4 }),
+          glass: new THREE.MeshStandardMaterial({
+            color: 0xbae6fd, transparent: true, opacity: 0.24, roughness: 0.1, depthWrite: false
+          }),
+          trainExt: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3, metalness: 0.2 }),
+          trainIntWall: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }),
+          trainFloor: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7 }),
+          seatBlue: new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5 }),
+          seatPriority: new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 }),
+          poleSteel: new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.7, roughness: 0.25 }),
+          darkMetal: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 }),
+          lightStrip: new THREE.MeshBasicMaterial({ color: 0xffffff })
+        };
+
+        PAX_GEO = {
+          torso: new THREE.BoxGeometry(0.36, 0.52, 0.22),
+          leg: new THREE.BoxGeometry(0.13, 0.5, 0.14),
+          head: new THREE.SphereGeometry(0.16, 8, 8)
+        };
+        PAX_HEAD_MAT = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.6 });
+        PAX_SHIRTS = [0x2563eb, 0xef4444, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0x0ea5e9, 0x334155, 0xf97316]
+          .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
+        PAX_PANTS = [0x1e293b, 0x334155, 0x1d4ed8, 0x475569]
+          .map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }));
+      }
+
+      function makeSignTexture(bg, line1, line2, w = 512, h = 128) {
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 38px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (line2) {
+          ctx.fillText(line1, w / 2, h * 0.36);
+          ctx.font = '700 26px "Noto Sans TC", sans-serif';
+          ctx.fillStyle = '#fef08a';
+          ctx.fillText(line2, w / 2, h * 0.74);
+        } else {
+          ctx.fillText(line1, w / 2, h * 0.52);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function makePIDSTexture(lineColor, platLabel, dest, statusText) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 160;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(0, 0, 512, 160);
+        ctx.fillStyle = lineColor;
+        ctx.fillRect(0, 0, 512, 42);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 24px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(platLabel, 16, 29);
+
+        ctx.fillStyle = '#fde047';
+        ctx.font = '900 38px "Noto Sans TC", sans-serif';
+        ctx.fillText(dest, 16, 96);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.textAlign = 'right';
+        ctx.font = '800 30px "Noto Sans TC", sans-serif';
+        ctx.fillText(statusText, 496, 96);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.font = '700 18px "Noto Sans TC", sans-serif';
+        ctx.fillText('請依序排隊上車・先下後上', 16, 142);
+        return new THREE.CanvasTexture(c);
+      }
+
+      // =========================================================================
+      // 5. DETAILED 3D WALKTHROUGH MRT TRAIN (INTERIOR + DYNAMIC SCREENS)
+      // =========================================================================
+      function createWalkthroughTrain(lineId) {
+        const line = LINES[lineId];
+        const lineMat = new THREE.MeshStandardMaterial({ color: line.hex, roughness: 0.4 });
+        const g = new THREE.Group();
+        const totalLen = 34.0;
+        const halfW = 1.45;
+        const h = 2.95;
+
+        // Floor & Ceiling
+        const floor = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.16, totalLen), MAT.trainFloor);
+        floor.position.y = 0.08;
+        g.add(floor);
+
+        const ceil = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.18, totalLen), MAT.trainIntWall);
+        ceil.position.y = h;
+        g.add(ceil);
+
+        // Bright Interior Ceiling LED Strips
+        for (let z = -14; z <= 14; z += 7) {
+          const led = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 4.5), MAT.lightStrip);
+          led.position.set(0, h - 0.1, z);
+          g.add(led);
+        }
+
+        // Front & Rear Cab Glass Bulkheads
+        [-totalLen / 2, totalLen / 2].forEach(ez => {
+          const lower = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 1.1, 0.16), MAT.trainExt);
+          lower.position.set(0, 0.65, ez);
+          g.add(lower);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(halfW * 1.8, 1.5, 0.08), MAT.glass);
+          glass.position.set(0, 1.95, ez);
+          g.add(glass);
+          const band = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.25, 0.2), lineMat);
+          band.position.set(0, 1.15, ez);
+          g.add(band);
+        });
+
+        // Side Walls between doors (with clear panoramic windows & exterior line stripe)
+        const wallSegs = [[-17, -13.1], [-10.9, -5.1], [-2.9, 2.9], [5.1, 10.9], [13.1, 17]];
+        [-1, 1].forEach(side => {
+          wallSegs.forEach(([z1, z2]) => {
+            const len = z2 - z1;
+            const cz = (z1 + z2) / 2;
+            // Lower wall panel
+            const low = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.0, len), MAT.trainExt);
+            low.position.set(side * halfW, 0.62, cz);
+            g.add(low);
+            // Exterior line color stripe
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, len), lineMat);
+            stripe.position.set(side * (halfW + 0.01), 0.9, cz);
+            g.add(stripe);
+            // Clear window
+            const win = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.1, len - 0.15), MAT.glass);
+            win.position.set(side * halfW, 1.65, cz);
+            g.add(win);
+            // Upper wall header
+            const up = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, len), MAT.trainIntWall);
+            up.position.set(side * halfW, 2.55, cz);
+            g.add(up);
+
+            // Longitudinal Taipei MRT Seats (Light Blue + Dark Blue Priority Seats near doors)
+            if (len > 2.5) {
+              const seatMat = (len < 4.5) ? MAT.seatPriority : MAT.seatBlue;
+              const bench = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, len - 0.4), seatMat);
+              bench.position.set(side * (halfW - 0.28), 0.36, cz);
+              g.add(bench);
+              const back = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, len - 0.4), seatMat);
+              back.position.set(side * (halfW - 0.08), 0.72, cz);
+              g.add(back);
+            }
+          });
+        });
+
+        // Vertical Stainless Steel Poles & Overhead Handrails + Straps (拉環)
+        const poleGeo = new THREE.CylinderGeometry(0.032, 0.032, h - 0.2, 8);
+        [-12, -4, 4, 12].forEach(pz => {
+          const pole = new THREE.Mesh(poleGeo, MAT.poleSteel);
+          pole.position.set(0, h / 2, pz);
+          g.add(pole);
+        });
+        [-0.75, 0.75].forEach(rx => {
+          const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, totalLen - 2, 8), MAT.poleSteel);
+          bar.rotation.x = Math.PI / 2;
+          bar.position.set(rx, 2.15, 0);
+          g.add(bar);
+          for (let sz = -14; sz <= 14; sz += 2.2) {
+            const strap = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.28, 0.08), MAT.darkMetal);
+            strap.position.set(rx, 1.98, sz);
+            g.add(strap);
+          }
+        });
+
+        // Sliding Doors on BOTH sides (-X and +X)
+        const doors = [];
+        [-1, 1].forEach(side => {
+          DOOR_Z.forEach(dz => {
+            const dL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 1.05), MAT.psdFrame);
+            dL.position.set(side * (halfW - 0.02), 1.15, dz - 0.54);
+            g.add(dL);
+            const dR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 1.05), MAT.psdFrame);
+            dR.position.set(side * (halfW - 0.02), 1.15, dz + 0.54);
+            g.add(dR);
+            doors.push({ side, dL, dR, baseZ: dz });
+          });
+        });
+
+        // Dynamic Interior LED/LCD Screens (mounted on ceiling & above doors)
+        const screenMat = new THREE.MeshBasicMaterial({
+          map: makePIDSTexture(line.color, `${line.id} ${line.name}`, '往 終點', '行駛中')
+        });
+        const screens = [];
+        [-8, 0, 8].forEach(sz => {
+          const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.44), screenMat);
+          scr.position.set(0, 2.48, sz);
+          g.add(scr);
+          const scrBack = scr.clone();
+          scrBack.rotation.y = Math.PI;
+          g.add(scrBack);
+          screens.push(scr, scrBack);
+        });
+
+        return { group: g, doors, screenMat, lineId };
+      }
+
+      // =========================================================================
+      // 6. MULTI-LEVEL STATION BUILDER (B1 CONCOURSE, B2 PLAT, B3 TRANSFER PLAT)
+      // =========================================================================
+      let currentStationCode = 'G09';
+      let currentStationData = null; // Holds platforms, escalators, elevator, active trains, NPCs
+
+      function buildPlatformLevel(parent, yBase, stationCode, levelName) {
+        const stInfo = STATION_BY_CODE[stationCode];
+        const line = LINES[stInfo.lineId];
+        const lineMat = new THREE.MeshStandardMaterial({ color: line.hex, roughness: 0.4 });
+        const g = new THREE.Group();
+        g.position.y = yBase;
+        parent.add(g);
+
+        const len = PLAT_HALF_L * 2; // 60m
+
+        // Island Platform Slab (X ∈ [-4.6, +4.6])
+        const plat = new THREE.Mesh(new THREE.BoxGeometry(PLAT_HALF_W * 2, 0.8, len), MAT.floorLight);
+        plat.position.y = -0.4;
+        g.add(plat);
+
+        // Track Beds & Outer Station Walls (X = ±8.5, zero tunnel obstruction!)
+        const trackBed = new THREE.Mesh(new THREE.BoxGeometry(17.4, 0.4, len), MAT.trackBed);
+        trackBed.position.y = -0.9;
+        g.add(trackBed);
+
+        [-TRACK_X, TRACK_X].forEach(tx => {
+          [-0.72, 0.72].forEach(rx => {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, len), MAT.rail);
+            rail.position.set(tx + rx, -0.64, 0);
+            g.add(rail);
+          });
+        });
+
+        // Ceiling (Y = +4.8 relative to yBase) & Outer Walls
+        const ceil = new THREE.Mesh(new THREE.BoxGeometry(17.4, 0.3, len), MAT.ceilWhite);
+        ceil.position.y = 4.95;
+        g.add(ceil);
+
+        [-8.6, 8.6].forEach(wx => {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 5.8, len), MAT.wallWhite);
+          wall.position.set(wx, 2.1, 0);
+          g.add(wall);
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, len), lineMat);
+          stripe.position.set(wx - Math.sign(wx) * 0.18, 2.2, 0);
+          g.add(stripe);
+        });
+
+        // Bright Overhead Light Strips & Point Lights
+        [-18, 0, 18].forEach(lz => {
+          const pl = new THREE.PointLight(0xffffff, 0.75, 38);
+          pl.position.set(0, 4.2, lz);
+          g.add(pl);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.08, 6), MAT.lightStrip);
+          strip.position.set(0, 4.78, lz);
+          g.add(strip);
+        });
+
+        // Yellow safety lines & Platform Screen Doors (PSD) on BOTH sides (-4.55 and +4.55)
+        const psdSides = { '-1': [], '1': [] };
+        const pidsMats = {};
+
+        [-1, 1].forEach(side => {
+          const yLine = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, len), MAT.yellowLine);
+          yLine.position.set(side * (PLAT_HALF_W - 0.35), 0.01, 0);
+          g.add(yLine);
+
+          const psdX = side * (PLAT_HALF_W - 0.05);
+          DOOR_Z.forEach(dz => {
+            const dL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.1, 1.08), MAT.glass);
+            dL.position.set(psdX, 1.05, dz - 0.55);
+            g.add(dL);
+            const dR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.1, 1.08), MAT.glass);
+            dR.position.set(psdX, 1.05, dz + 0.55);
+            g.add(dR);
+            psdSides[side].push({ dL, dR, baseZ: dz });
+          });
+
+          // Fixed Glass Partitions between PSD doors
+          const fixedZ = [[-30, -13.1], [-10.9, -5.1], [-2.9, 2.9], [5.1, 10.9], [13.1, 30]];
+          fixedZ.forEach(([z1, z2]) => {
+            const fLen = z2 - z1;
+            const part = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.1, fLen), MAT.glass);
+            part.position.set(psdX, 1.05, (z1 + z2) / 2);
+            g.add(part);
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, fLen), MAT.psdFrame);
+            bar.position.set(psdX, 2.15, (z1 + z2) / 2);
+            g.add(bar);
+          });
+
+          // PIDS Arrival Countdown Screen hanging above each platform edge
+          const platNum = side === -1 ? '1月台' : '2月台';
+          const pidsMat = new THREE.MeshBasicMaterial({
+            map: makePIDSTexture(line.color, `${platNum}｜${stInfo.code} ${stInfo.name}`, '列車即將進站', '約 10 秒')
+          });
+          pidsMats[side] = pidsMat;
+          [-8, 8].forEach(pz => {
+            const scr = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.9), pidsMat);
+            scr.position.set(side * 2.4, 3.6, pz);
+            scr.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+            g.add(scr);
+          });
+        });
+
+        // Special Orange Line Platform 2 Alternating Sign!
+        if (isOrangeTrunk(stationCode)) {
+          const oSign = new THREE.Mesh(
+            new THREE.PlaneGeometry(4.4, 0.95),
+            new THREE.MeshBasicMaterial({
+              map: makeSignTexture('#f8b61c', '2月台｜往蘆洲 / 往迴龍', '蘆洲線・迴龍線 交替發車', 512, 128)
+            })
+          );
+          oSign.position.set(2.5, 3.6, 0);
+          oSign.rotation.y = -Math.PI / 2;
+          g.add(oSign);
+        }
+
+        // Station Name Pillars in center
+        const signTex = makeSignTexture(line.color, `${stInfo.code} ${stInfo.name}`, `${line.name}・${levelName}`);
+        [-16, 0, 16].forEach(pz => {
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 4.8, 0.7), MAT.wallWhite);
+          pillar.position.set(0, 2.4, pz);
+          g.add(pillar);
+          [-1, 1].forEach(side => {
+            const sb = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.65), new THREE.MeshBasicMaterial({ map: signTex }));
+            sb.position.set(side * 0.37, 2.8, pz);
+            sb.rotation.y = side === 1 ? Math.PI / 2 : -Math.PI / 2;
+            g.add(sb);
+          });
+        });
+
+        // Create 2 Local Autonomous Platform Trains (Platform 1: side=-1, dir=-1; Platform 2: side=+1, dir=+1)
+        const platTrains = {};
+        [-1, 1].forEach(side => {
+          const dir = side; // side=-1 => dir=-1 (southbound/westbound), side=+1 => dir=+1 (northbound/eastbound)
+          const tObj = createWalkthroughTrain(stInfo.lineId);
+          tObj.group.position.set(side * TRACK_X, yBase - 0.55, side * 95);
+          trainsGroup.add(tObj.group);
+
+          // Orange Line Platform 2 strictly alternates Luzhou / Huilong!
+          const initialBranch = (stInfo.lineId === 'O') ? (side === 1 ? 'luzhou' : 'huilong') : null;
+          platTrains[side] = {
+            side, dir, lineId: stInfo.lineId, stationCode, yBase,
+            tObj,
+            branch: initialBranch,
+            nextAltBranch: 'huilong', // toggles every train on O Platform 2!
+            z: side * 85,
+            speed: 0,
+            state: side === -1 ? 'APPROACHING' : 'WAIT_SPAWN',
+            timer: side === -1 ? 0 : 7.0,
+            doorOpen: 0,
+            warned: false
+          };
+        });
+
+        return {
+          group: g, yBase, stationCode, lineId: stInfo.lineId, levelName,
+          psdSides, pidsMats, platTrains
+        };
+      }
+
+      function buildStationWorld(stationCode) {
+        currentStationCode = stationCode;
+        // Clear previous station
+        while (worldRoot.children.length > 0) worldRoot.remove(worldRoot.children[0]);
+        while (trainsGroup.children.length > 0) trainsGroup.remove(trainsGroup.children[0]);
+        while (npcGroup.children.length > 0) npcGroup.remove(npcGroup.children[0]);
+
+        const stInfo = STATION_BY_CODE[stationCode];
+        const hasTransfer = Boolean(stInfo.transfer);
+        const transferInfo = hasTransfer ? STATION_BY_CODE[stInfo.transfer] : null;
+
+        // 1. Build B1 Concourse Hall (Y = 6.0)
+        const b1 = new THREE.Group();
+        b1.position.y = B1_Y;
+        worldRoot.add(b1);
+
+        const b1Floor = new THREE.Mesh(new THREE.BoxGeometry(22, 0.4, 52), MAT.floorConcourse);
+        b1Floor.position.y = -0.2;
+        b1.add(b1Floor);
+        const b1Ceil = new THREE.Mesh(new THREE.BoxGeometry(22, 0.3, 52), MAT.ceilWhite);
+        b1Ceil.position.y = 4.5;
+        b1.add(b1Ceil);
+
+        // Concourse Walls
+        [-11, 11].forEach(wx => {
+          const w = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.8, 52), MAT.wallWhite);
+          w.position.set(wx, 2.2, 0);
+          b1.add(w);
+        });
+        [-26, 26].forEach(wz => {
+          const w = new THREE.Mesh(new THREE.BoxGeometry(22, 4.8, 0.3), MAT.wallWhite);
+          w.position.set(0, 2.2, wz);
+          b1.add(w);
+        });
+
+        // Concourse Lights
+        [-15, 0, 15].forEach(lz => {
+          const pl = new THREE.PointLight(0xffffff, 0.85, 40);
+          pl.position.set(0, 3.8, lz);
+          b1.add(pl);
+        });
+
+        // Service Counter (詢問處) & Fare Gates (閘門)
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.15, 2.0), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
+        counter.position.set(-7.5, 0.58, 0);
+        b1.add(counter);
+        const counterSign = new THREE.Mesh(
+          new THREE.PlaneGeometry(3.6, 0.7),
+          new THREE.MeshBasicMaterial({ map: makeSignTexture('#0284c7', '詢問處 Information', `${stInfo.code} ${stInfo.name} 大廳層`) })
+        );
+        counterSign.position.set(-7.5, 2.3, 1.05);
+        b1.add(counterSign);
+
+        for (let gx = -4; gx <= 4; gx += 1.4) {
+          const gate = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.0, 1.4), MAT.psdFrame);
+          gate.position.set(gx, 0.5, -10);
+          b1.add(gate);
+        }
+
+        // Concourse Directional Signs
+        const line1 = LINES[stInfo.lineId];
+        const dirText = hasTransfer
+          ? `↓ B2 ${line1.name}  ｜  ↓ B3 ${LINES[transferInfo.lineId].name}（請搭電梯轉乘）`
+          : `↓ B2 ${line1.name} 月台（電扶梯 / 透明電梯）`;
+        const b1Sign = new THREE.Mesh(
+          new THREE.PlaneGeometry(7.2, 1.0),
+          new THREE.MeshBasicMaterial({ map: makeSignTexture('#0f172a', `${stInfo.name}站 B1 大廳層`, dirText, 768, 128) })
+        );
+        b1Sign.position.set(0, 3.3, 4);
+        b1.add(b1Sign);
+
+        // 2. Build B2 Platform Level (Y = 0)
+        const platforms = [];
+        const b2Plat = buildPlatformLevel(worldRoot, B2_Y, stationCode, 'B2 月台');
+        platforms.push(b2Plat);
+
+        // 3. Build B3 Transfer Platform Level (Y = -6.0) if Transfer Station!
+        if (hasTransfer) {
+          const b3Plat = buildPlatformLevel(worldRoot, B3_Y, transferInfo.code, 'B3 轉乘月台');
+          platforms.push(b3Plat);
+        }
+
+        // 4. Build Functional Escalators (B2 ↔ B1 at Z = -20..-12, and B3 ↔ B2 at Z = +12..+20 if transfer)
+        const escalators = [];
+        function addEscalator(x, zStart, zEnd, yStart, yEnd) {
+          const dz = zEnd - zStart;
+          const dy = yEnd - yStart;
+          const len = Math.hypot(dz, dy);
+          const steps = [];
+          const stepGeo = new THREE.BoxGeometry(1.5, 0.18, 0.52);
+          for (let i = 0; i < 16; i++) {
+            const m = new THREE.Mesh(stepGeo, MAT.rail);
+            m.userData.phase = i / 16;
+            worldRoot.add(m);
+            steps.push(m);
+          }
+          // Handrails
+          const angle = Math.atan2(dy, Math.abs(dz)) * (dz > 0 ? -1 : 1);
+          [-0.82, 0.82].forEach(hx => {
+            const hr = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, len), MAT.darkMetal);
+            hr.position.set(x + hx, (yStart + yEnd) / 2 + 0.45, (zStart + zEnd) / 2);
+            hr.rotation.x = angle;
+            worldRoot.add(hr);
+          });
+          escalators.push({ x, zStart, zEnd, yStart, yEnd, steps });
+        }
+        // Up & Down escalators between B2 (Y=0) and B1 (Y=6)
+        addEscalator(-1.8, -18, -26, B2_Y, B1_Y); // Up to B1
+        addEscalator(1.8, -26, -18, B1_Y, B2_Y);  // Down to B2
+        if (hasTransfer) {
+          addEscalator(-1.8, 18, 26, B3_Y, B2_Y); // Up from B3 to B2
+          addEscalator(1.8, 26, 18, B2_Y, B3_Y);  // Down from B2 to B3
+        }
+
+        // 5. Build Functional 3D Transparent Glass Elevator (X = 0, Z = 22.5)
+        const elevX = 0, elevZ = 22.5;
+        const elevMinY = hasTransfer ? B3_Y : B2_Y;
+        const elevH = (B1_Y + 4.2) - elevMinY;
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.6, elevH, 2.6), MAT.glass);
+        shaft.position.set(elevX, elevMinY + elevH / 2, elevZ);
+        worldRoot.add(shaft);
+
+        [[-1.25,-1.25],[1.25,-1.25],[-1.25,1.25],[1.25,1.25]].forEach(([cx, cz]) => {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.14, elevH, 0.14), MAT.psdFrame);
+          col.position.set(elevX + cx, elevMinY + elevH / 2, elevZ + cz);
+          worldRoot.add(col);
+        });
+
+        const cab = new THREE.Group();
+        cab.position.set(elevX, B2_Y, elevZ);
+        const cabFloor = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 2.3), MAT.floorConcourse);
+        cabFloor.position.y = 0.07;
+        cab.add(cabFloor);
+        const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.16, 2.3), MAT.psdFrame);
+        cabRoof.position.y = 2.45;
+        cab.add(cabRoof);
+        const cabDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.2, 0.08), MAT.glass);
+        cabDoorL.position.set(-0.55, 1.2, -1.12);
+        cab.add(cabDoorL);
+        const cabDoorR = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.2, 0.08), MAT.glass);
+        cabDoorR.position.set(0.55, 1.2, -1.12);
+        cab.add(cabDoorR);
+        worldRoot.add(cab);
+
+        const floors = [
+          { label: 'B1 大廳層', y: B1_Y },
+          { label: `B2 ${line1.name}`, y: B2_Y }
+        ];
+        if (hasTransfer) {
+          floors.push({ label: `B3 ${LINES[transferInfo.lineId].name} (轉乘)`, y: B3_Y });
+        }
+
+        const elevator = {
+          x: elevX, z: elevZ, y: B2_Y, targetY: B2_Y,
+          cab, doorL: cabDoorL, doorR: cabDoorR,
+          doorOpen: 1, state: 'OPEN', floors
+        };
+
+        // 6. Spawn Lively 3D Crowd (NPCs with full collision physics!)
+        const npcs = [];
+        function spawnNPC(x, y, z, floorY, role, extra = {}) {
+          const g = new THREE.Group();
+          const legL = new THREE.Mesh(PAX_GEO.leg, PAX_PANTS[Math.floor(Math.random() * PAX_PANTS.length)]);
+          legL.position.set(-0.09, 0.25, 0);
+          g.add(legL);
+          const legR = new THREE.Mesh(PAX_GEO.leg, PAX_PANTS[Math.floor(Math.random() * PAX_PANTS.length)]);
+          legR.position.set(0.09, 0.25, 0);
+          g.add(legR);
+          const torso = new THREE.Mesh(PAX_GEO.torso, PAX_SHIRTS[Math.floor(Math.random() * PAX_SHIRTS.length)]);
+          torso.position.y = 0.76;
+          g.add(torso);
+          const head = new THREE.Mesh(PAX_GEO.head, PAX_HEAD_MAT);
+          head.position.y = 1.2;
+          g.add(head);
+          g.position.set(x, y, z);
+          npcGroup.add(g);
+
+          npcs.push({
+            mesh: g, legL, legR,
+            x, y, z, vx: 0, vz: 0,
+            radius: 0.34,
+            floorY, role,
+            phase: Math.random() * 6.28,
+            speed: 1.45 + Math.random() * 0.55,
+            ...extra
+          });
+        }
+
+        // Spawn queueing passengers on each platform level (B2 & B3)
+        platforms.forEach(plat => {
+          [-1, 1].forEach(side => {
+            DOOR_Z.forEach(dz => {
+              for (let k = 0; k < 4; k++) {
+                const px = side * (PLAT_HALF_W - 1.15 - (k % 2) * 0.65);
+                const pz = dz + (k < 2 ? -0.45 : 0.45);
+                spawnNPC(px, plat.yBase, pz, plat.yBase, 'queue', {
+                  side, doorZ: dz, platRef: plat, targetX: px, targetZ: pz
+                });
+              }
+            });
+          });
+        });
+
+        // Spawn strolling passengers on B1 Concourse
+        for (let i = 0; i < 16; i++) {
+          const px = (Math.random() - 0.5) * 16;
+          const pz = (Math.random() - 0.5) * 32;
+          spawnNPC(px, B1_Y, pz, B1_Y, 'stroll', {
+            targetX: (Math.random() - 0.5) * 16,
+            targetZ: (Math.random() - 0.5) * 32
+          });
+        }
+
+        currentStationData = {
+          stationCode, stInfo, hasTransfer, transferInfo,
+          platforms, escalators, elevator, npcs
+        };
+
+        // Reset Player to B2 Platform Center
+        player.x = 0; player.y = B2_Y; player.z = 0;
+        player.yaw = 0; player.pitch = 0;
+        player.ridingTrain = null;
+        player.inElevator = false;
+        buildElevatorButtons();
+        showToast(`已抵達 ${stInfo.code} ${stInfo.name}（${line1.name}${hasTransfer ? '／可轉乘 ' + LINES[transferInfo.lineId].name : ''}）`);
+      }
+
+      // =========================================================================
+      // 7. TUNNEL STREAMING (STRICTLY OUTSIDE STATION BOX |Z| > 30)
+      // =========================================================================
+      function buildTunnelGeometry() {
+        tunnelGroup = new THREE.Group();
+        scene.add(tunnelGroup);
+
+        // Two tunnel tubes extending from Z = -30 to -160 and Z = +30 to +160
+        [-1, 1].forEach(endDir => {
+          const zCenter = endDir * 95;
+          const len = 130;
+          const tube = new THREE.Mesh(new THREE.BoxGeometry(17.4, 5.2, len), MAT.tunnelWall);
+          tube.position.set(0, 2.0, zCenter);
+          // Flip normals or build hollow walls
+        });
+        // Build hollow tunnel walls strictly at |Z| ∈ [30, 160]
+        [-1, 1].forEach(endDir => {
+          const zCenter = endDir * 95;
+          const len = 130;
+          const floor = new THREE.Mesh(new THREE.BoxGeometry(17.4, 0.4, len), MAT.trackBed);
+          floor.position.set(0, -0.9, zCenter);
+          tunnelGroup.add(floor);
+
+          const ceil = new THREE.Mesh(new THREE.BoxGeometry(17.4, 0.4, len), MAT.tunnelWall);
+          ceil.position.set(0, 4.9, zCenter);
+          tunnelGroup.add(ceil);
+
+          [-8.6, 8.6].forEach(wx => {
+            const wall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6.0, len), MAT.tunnelWall);
+            wall.position.set(wx, 2.0, zCenter);
+            tunnelGroup.add(wall);
+          });
+
+          // Tunnel lights
+          for (let z = 38; z <= 150; z += 18) {
+            const l = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 4.0), MAT.lightStrip);
+            l.position.set(0, 4.65, endDir * z);
+            tunnelGroup.add(l);
+          }
+        });
+      }
+
+      // =========================================================================
+      // 8. PLAYER STATE, COLLISION PHYSICS & TRAIN RIDING
+      // =========================================================================
+      const player = {
+        x: 0, y: 0, z: 0,
+        radius: 0.36,
+        eyeHeight: 1.65,
+        yaw: 0, pitch: 0,
+        speed: 4.4,
+        joyX: 0, joyY: 0,
+        keys: { w: false, s: false, a: false, d: false },
+        ridingTrain: null, // Reference to platTrain object when inside a moving train
+        inElevator: false
+      };
+
+      function getNextStationCode(lineId, currentCode, dir, branch) {
+        const route = buildRouteArray(lineId, branch);
+        const curIdx = STATION_BY_CODE[currentCode].idx;
+        const pos = route.indexOf(curIdx);
+        if (pos === -1) return currentCode;
+        const nextPos = pos + dir;
+        if (nextPos < 0 || nextPos >= route.length) return currentCode;
+        return LINES[lineId].stations[route[nextPos]][0];
+      }
+
+      function updatePlatformTrainsAndRiding(dt) {
+        if (!currentStationData) return;
+        let maxMotorSpeed = 0;
+
+        currentStationData.platforms.forEach(plat => {
+          [-1, 1].forEach(side => {
+            const tr = plat.platTrains[side];
+            const line = LINES[tr.lineId];
+            const route = buildRouteArray(tr.lineId, tr.branch);
+            const destIdx = tr.dir === 1 ? route[route.length - 1] : route[0];
+            const destName = `往 ${line.stations[destIdx][1]}`;
+            const nextCode = getNextStationCode(tr.lineId, tr.stationCode, tr.dir, tr.branch);
+            const nextName = STATION_BY_CODE[nextCode] ? `${nextCode} ${STATION_BY_CODE[nextCode].name}` : '';
+
+            if (tr.state === 'WAIT_SPAWN') {
+              tr.timer -= dt;
+              if (tr.timer <= 0) {
+                // On Orange Line Platform 2 (side === 1), strictly alternate Luzhou & Huilong!
+                if (tr.lineId === 'O' && side === 1) {
+                  tr.branch = tr.nextAltBranch;
+                  tr.nextAltBranch = (tr.nextAltBranch === 'luzhou') ? 'huilong' : 'luzhou';
+                }
+                tr.z = side * 95;
+                tr.state = 'APPROACHING';
+                tr.warned = false;
+              }
+            } else if (tr.state === 'APPROACHING') {
+              const dist = Math.abs(tr.z);
+              tr.speed = Math.max(2.0, Math.min(20, dist * 0.42));
+              tr.z -= Math.sign(tr.z) * tr.speed * dt;
+              if (dist < 0.25) {
+                tr.z = 0;
+                tr.speed = 0;
+                tr.state = 'DWELL';
+                tr.timer = DWELL_TIME;
+                tr.warned = false;
+                if (Math.abs(player.y - plat.yBase) < 1.5) sfx.doorOpen();
+                // Spawn alighting NPCs from train onto platform
+                spawnAlightingWave(plat, tr);
+              }
+            } else if (tr.state === 'DWELL') {
+              tr.timer -= dt;
+              const wantOpen = tr.timer > 2.2 ? 1 : 0;
+              if (tr.timer <= 2.2 && !tr.warned) {
+                tr.warned = true;
+                if (Math.abs(player.y - plat.yBase) < 1.5) sfx.doorWarn();
+              }
+              tr.doorOpen += (wantOpen - tr.doorOpen) * Math.min(1, dt * 6);
+              if (tr.timer <= 0) {
+                tr.doorOpen = 0;
+                tr.state = 'DEPARTING';
+              }
+            } else if (tr.state === 'DEPARTING') {
+              tr.speed = Math.min(24, tr.speed + 6.5 * dt);
+              const dz = -side * tr.speed * dt;
+              tr.z += dz;
+
+              // If player is riding this train, carry player smoothly into the tunnel!
+              if (player.ridingTrain === tr) {
+                player.z += dz;
+                maxMotorSpeed = Math.max(maxMotorSpeed, tr.speed / 24);
+                if (Math.abs(tr.z) > 105) {
+                  // Seamless arrival at the NEXT real station!
+                  const arrivedCode = nextCode;
+                  const savedOffsetX = player.x - (side * TRACK_X);
+                  const savedOffsetZ = player.z - tr.z;
+                  const savedYaw = player.yaw;
+                  const savedPitch = player.pitch;
+                  buildStationWorld(arrivedCode);
+                  // Place player inside the arriving train at the new station!
+                  const newPlat = currentStationData.platforms[0];
+                  const newTr = newPlat.platTrains[side];
+                  newTr.branch = tr.branch;
+                  newTr.state = 'APPROACHING';
+                  newTr.z = side * 42;
+                  player.x = side * TRACK_X + savedOffsetX;
+                  player.y = newPlat.yBase;
+                  player.z = newTr.z + savedOffsetZ;
+                  player.yaw = savedYaw;
+                  player.pitch = savedPitch;
+                  player.ridingTrain = newTr;
+                  return;
+                }
+              } else if (Math.abs(tr.z) > 105) {
+                tr.state = 'WAIT_SPAWN';
+                tr.timer = 10 + Math.random() * 6; // Dense headways!
+              }
+            }
+
+            // If player is riding an APPROACHING train, sync Z
+            if (player.ridingTrain === tr && tr.state === 'APPROACHING') {
+              player.z = tr.z + Math.max(-14, Math.min(14, player.z - tr.z));
+              maxMotorSpeed = Math.max(maxMotorSpeed, tr.speed / 24);
+            }
+
+            // Apply 3D train transform & doors
+            tr.tObj.group.position.set(side * TRACK_X, plat.yBase - 0.55, tr.z);
+            tr.tObj.doors.forEach(d => {
+              const openAmt = (d.side === -side) ? tr.doorOpen : 0; // Platform-facing side opens
+              d.dL.position.z = d.baseZ - 0.54 - openAmt * 0.92;
+              d.dR.position.z = d.baseZ + 0.54 + openAmt * 0.92;
+            });
+
+            // Synchronize Platform Screen Doors (PSD)
+            plat.psdSides[side].forEach(pDoor => {
+              pDoor.dL.position.z = pDoor.baseZ - 0.55 - tr.doorOpen * 0.92;
+              pDoor.dR.position.z = pDoor.baseZ + 0.55 + tr.doorOpen * 0.92;
+            });
+
+            // Update PIDS & Interior Train Screens periodically
+            if (Math.floor(clock.elapsedTime * 2) !== tr._lastScrTick) {
+              tr._lastScrTick = Math.floor(clock.elapsedTime * 2);
+              const statusStr = tr.state === 'DWELL' ? '進站中 (開門)' :
+                tr.state === 'APPROACHING' ? '即將進站' :
+                tr.state === 'DEPARTING' ? '列車離站' : `約 ${Math.ceil(tr.timer)} 秒`;
+              const platLabel = `${side === -1 ? '1月台' : '2月台'}｜${STATION_BY_CODE[tr.stationCode].code} ${STATION_BY_CODE[tr.stationCode].name}`;
+              plat.pidsMats[side].map.dispose();
+              plat.pidsMats[side].map = makePIDSTexture(line.color, platLabel, destName, statusStr);
+              plat.pidsMats[side].needsUpdate = true;
+
+              tr.tObj.screenMat.map.dispose();
+              tr.tObj.screenMat.map = makePIDSTexture(line.color, `${line.id} ${line.name}｜${destName}`, `下一站：${nextName}`, tr.doorOpen > 0.5 ? '車門開啟' : '行駛中');
+              tr.tObj.screenMat.needsUpdate = true;
+            }
+          });
+        });
+
+        updateMotorAudio(maxMotorSpeed);
+      }
+
+      function spawnAlightingWave(plat, tr) {
+        // Spawn 6 alighting passengers walking out to escalator/elevator -> B1 Concourse
+        for (let i = 0; i < 6; i++) {
+          const dz = DOOR_Z[i % DOOR_Z.length];
+          const g = new THREE.Group();
+          const legL = new THREE.Mesh(PAX_GEO.leg, PAX_PANTS[i % PAX_PANTS.length]);
+          legL.position.set(-0.09, 0.25, 0); g.add(legL);
+          const legR = new THREE.Mesh(PAX_GEO.leg, PAX_PANTS[i % PAX_PANTS.length]);
+          legR.position.set(0.09, 0.25, 0); g.add(legR);
+          const torso = new THREE.Mesh(PAX_GEO.torso, PAX_SHIRTS[Math.floor(Math.random() * PAX_SHIRTS.length)]);
+          torso.position.y = 0.76; g.add(torso);
+          const head = new THREE.Mesh(PAX_GEO.head, PAX_HEAD_MAT);
+          head.position.y = 1.2; g.add(head);
+
+          const startX = tr.side * (PLAT_HALF_W + 0.6);
+          g.position.set(startX, plat.yBase, dz);
+          npcGroup.add(g);
+
+          currentStationData.npcs.push({
+            mesh: g, legL, legR,
+            x: startX, y: plat.yBase, z: dz, vx: 0, vz: 0,
+            radius: 0.34, floorY: plat.yBase,
+            role: 'alighting', phase: Math.random() * 6.28,
+            speed: 1.7 + Math.random() * 0.4,
+            targetX: -1.8, targetZ: -18 // Walk to Up Escalator to B1 Concourse!
+          });
+        }
+      }
+
+      // =========================================================================
+      // 9. PLAYER MOVEMENT, ESCALATORS, ELEVATOR & FULL CROWD COLLISION
+      // =========================================================================
+      function buildElevatorButtons() {
+        const wrap = document.getElementById('elev-buttons');
+        wrap.innerHTML = '';
+        if (!currentStationData) return;
+        currentStationData.elevator.floors.forEach(f => {
+          const btn = document.createElement('button');
+          btn.className = 'btn-pop w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-sky-600 text-left text-xs font-bold text-white border border-slate-700';
+          btn.textContent = f.label;
+          btn.onclick = () => {
+            const el = currentStationData.elevator;
+            el.targetY = f.y;
+            if (Math.abs(el.y - el.targetY) > 0.1) {
+              el.state = 'CLOSING';
+              sfx.elevDing();
+            }
+          };
+          wrap.appendChild(btn);
+        });
+      }
+
+      function updatePlayerAndCollisions(dt) {
+        if (!currentStationData) return;
+        const now = clock.elapsedTime;
+        const el = currentStationData.elevator;
+
+        // 1. First-person movement input (Quadrant 3 joystick + WASD)
+        const fwdInput = (player.keys.w ? 1 : 0) - (player.keys.s ? 1 : 0) - player.joyY;
+        const strInput = (player.keys.d ? 1 : 0) - (player.keys.a ? 1 : 0) + player.joyX;
+
+        const sinY = Math.sin(player.yaw);
+        const cosY = Math.cos(player.yaw);
+        const moveX = (-sinY * fwdInput + cosY * strInput) * player.speed * dt;
+        const moveZ = (-cosY * fwdInput - sinY * strInput) * player.speed * dt;
+
+        let nextX = player.x + moveX;
+        let nextZ = player.z + moveZ;
+
+        // 2. Check Elevator State & Ride
+        const distToElev = Math.hypot(nextX - el.x, nextZ - el.z);
+        const nearElev = distToElev < 3.4 && Math.abs(player.y - el.y) < 1.6;
+        document.getElementById('elevator-panel').classList.toggle('hidden', !nearElev);
+
+        if (el.state === 'CLOSING') {
+          el.doorOpen = Math.max(0, el.doorOpen - dt * 2.5);
+          if (el.doorOpen <= 0) el.state = 'MOVING';
+        } else if (el.state === 'MOVING') {
+          const dy = el.targetY - el.y;
+          const step = Math.sign(dy) * Math.min(Math.abs(dy), 3.6 * dt);
+          el.y += step;
+          if (distToElev < 1.35) player.y = el.y;
+          if (Math.abs(el.targetY - el.y) < 0.05) {
+            el.y = el.targetY;
+            if (distToElev < 1.35) player.y = el.y;
+            el.state = 'OPENING';
+            sfx.elevDing();
+          }
+        } else if (el.state === 'OPENING') {
+          el.doorOpen = Math.min(1, el.doorOpen + dt * 2.5);
+          if (el.doorOpen >= 1) el.state = 'OPEN';
+        }
+        el.cab.position.y = el.y;
+        el.doorL.position.x = -0.55 - el.doorOpen * 0.65;
+        el.doorR.position.x = 0.55 + el.doorOpen * 0.65;
+        document.getElementById('elev-status-text').textContent = el.state === 'MOVING' ? '移動中' : '門開啟';
+
+        // 3. Escalator transport (B2 ↔ B1, B3 ↔ B2)
+        let onEscalator = false;
+        currentStationData.escalators.forEach(esc => {
+          esc.steps.forEach(s => {
+            s.userData.phase = (s.userData.phase + dt * 0.25) % 1;
+            const t = s.userData.phase;
+            s.position.set(esc.x, esc.yStart + (esc.yEnd - esc.yStart) * t, esc.zStart + (esc.zEnd - esc.zStart) * t);
+          });
+
+          const minZ = Math.min(esc.zStart, esc.zEnd);
+          const maxZ = Math.max(esc.zStart, esc.zEnd);
+          const minY = Math.min(esc.yStart, esc.yEnd) - 0.8;
+          const maxY = Math.max(esc.yStart, esc.yEnd) + 0.8;
+          if (Math.abs(nextX - esc.x) < 0.9 && nextZ >= minZ && nextZ <= maxZ && player.y >= minY && player.y <= maxY) {
+            onEscalator = true;
+            const t = Math.max(0, Math.min(1, (nextZ - esc.zStart) / (esc.zEnd - esc.zStart)));
+            const autoT = Math.min(1, t + dt * 0.22);
+            nextZ = esc.zStart + (esc.zEnd - esc.zStart) * autoT;
+            player.y = esc.yStart + (esc.yEnd - esc.yStart) * autoT;
+          }
+        });
+
+        // 4. Wall, PSD Door & Train Interior Collision Boundaries
+        if (!onEscalator) {
+          if (player.y > 3.5) {
+            // B1 Concourse boundaries
+            nextX = Math.max(-10.2, Math.min(10.2, nextX));
+            nextZ = Math.max(-25.2, Math.min(25.2, nextZ));
+            player.ridingTrain = null;
+          } else {
+            // Platform level (B2 or B3)
+            const activePlat = currentStationData.platforms.find(p => Math.abs(p.yBase - player.y) < 1.5) || currentStationData.platforms[0];
+            let insideTrain = null;
+
+            [-1, 1].forEach(side => {
+              const tr = activePlat.platTrains[side];
+              const trainCenterX = side * TRACK_X;
+              const inTrainX = Math.abs(nextX - trainCenterX) < 1.38;
+              const inTrainZ = Math.abs(nextZ - tr.z) < 16.5;
+
+              if (inTrainX && inTrainZ) {
+                insideTrain = tr;
+              }
+            });
+
+            if (insideTrain) {
+              // Player is inside a train!
+              player.ridingTrain = insideTrain;
+              const tx = insideTrain.side * TRACK_X;
+              const nearDoor = DOOR_Z.some(dz => Math.abs((nextZ - insideTrain.z) - dz) < 0.95);
+              const canExit = insideTrain.doorOpen > 0.6 && nearDoor;
+              if (!canExit) {
+                nextX = Math.max(tx - 1.05, Math.min(tx + 1.05, nextX));
+              }
+              nextZ = Math.max(insideTrain.z - 16.2, Math.min(insideTrain.z + 16.2, nextZ));
+            } else {
+              // Player is on the island platform
+              player.ridingTrain = null;
+              [-1, 1].forEach(side => {
+                const tr = activePlat.platTrains[side];
+                const nearDoor = DOOR_Z.some(dz => Math.abs(nextZ - dz) < 0.95);
+                const canBoard = tr.state === 'DWELL' && tr.doorOpen > 0.6 && nearDoor;
+                if (!canBoard) {
+                  if (side === -1 && nextX < -PLAT_HALF_W + 0.45) nextX = -PLAT_HALF_W + 0.45;
+                  if (side === 1 && nextX > PLAT_HALF_W - 0.45) nextX = PLAT_HALF_W - 0.45;
+                }
+              });
+              nextZ = Math.max(-PLAT_HALF_L + 1.0, Math.min(PLAT_HALF_L - 1.0, nextZ));
+            }
+          }
+        }
+
+        player.x = nextX;
+        player.z = nextZ;
+
+        // 5. Update NPCs & Full Circle-Circle Collision (NPC <-> NPC and Player <-> NPC)
+        const npcs = currentStationData.npcs;
+        for (let i = npcs.length - 1; i >= 0; i--) {
+          const n = npcs[i];
+          if (n.role === 'stroll') {
+            const dx = n.targetX - n.x, dz = n.targetZ - n.z;
+            const d = Math.hypot(dx, dz);
+            if (d < 0.8) {
+              n.targetX = (Math.random() - 0.5) * 16;
+              n.targetZ = (Math.random() - 0.5) * 32;
+            } else {
+              n.x += (dx / d) * n.speed * dt;
+              n.z += (dz / d) * n.speed * dt;
+              n.mesh.rotation.y = Math.atan2(dx, dz);
+              n.legL.rotation.x = Math.sin(now * 8 + n.phase) * 0.4;
+              n.legR.rotation.x = -n.legL.rotation.x;
+            }
+          } else if (n.role === 'alighting') {
+            const dx = n.targetX - n.x, dz = n.targetZ - n.z;
+            const d = Math.hypot(dx, dz);
+            if (d < 0.8) {
+              // Ride up escalator to B1 Concourse instead of vanishing!
+              n.role = 'stroll';
+              n.floorY = B1_Y;
+              n.y = B1_Y;
+              n.x = -1.8; n.z = -24;
+              n.targetX = (Math.random() - 0.5) * 14;
+              n.targetZ = (Math.random() - 0.5) * 20;
+            } else {
+              n.x += (dx / d) * n.speed * dt;
+              n.z += (dz / d) * n.speed * dt;
+              n.mesh.rotation.y = Math.atan2(dx, dz);
+              n.legL.rotation.x = Math.sin(now * 9 + n.phase) * 0.45;
+              n.legR.rotation.x = -n.legL.rotation.x;
+            }
+          } else if (n.role === 'queue') {
+            const tr = n.platRef.platTrains[n.side];
+            if (tr.state === 'DWELL' && tr.doorOpen > 0.65) {
+              // Walk into open train!
+              const tx = n.side * TRACK_X;
+              const dx = tx - n.x, dz = n.doorZ - n.z;
+              const d = Math.hypot(dx, dz);
+              if (d > 0.4) {
+                n.x += (dx / d) * n.speed * dt;
+                n.z += (dz / d) * n.speed * dt;
+                n.mesh.rotation.y = Math.atan2(dx, dz);
+                n.legL.rotation.x = Math.sin(now * 9 + n.phase) * 0.4;
+                n.legR.rotation.x = -n.legL.rotation.x;
+              }
+            } else {
+              n.legL.rotation.x = 0; n.legR.rotation.x = 0;
+            }
+          }
+        }
+
+        // Solid Separation Physics: Player <-> NPC & NPC <-> NPC
+        for (let i = 0; i < npcs.length; i++) {
+          const a = npcs[i];
+          if (Math.abs(a.y - player.y) < 1.2) {
+            const dx = player.x - a.x;
+            const dz = player.z - a.z;
+            const dist = Math.hypot(dx, dz);
+            const minDist = player.radius + a.radius;
+            if (dist > 0.001 && dist < minDist) {
+              const overlap = (minDist - dist);
+              const nx = dx / dist, nz = dz / dist;
+              player.x += nx * overlap * 0.55;
+              player.z += nz * overlap * 0.55;
+              a.x -= nx * overlap * 0.45;
+              a.z -= nz * overlap * 0.45;
+            }
+          }
+          for (let j = i + 1; j < npcs.length; j++) {
+            const b = npcs[j];
+            if (Math.abs(a.y - b.y) > 1.2) continue;
+            const dx = b.x - a.x, dz = b.z - a.z;
+            const dist = Math.hypot(dx, dz);
+            const minDist = a.radius + b.radius;
+            if (dist > 0.001 && dist < minDist) {
+              const half = (minDist - dist) * 0.5;
+              const nx = dx / dist, nz = dz / dist;
+              a.x -= nx * half; a.z -= nz * half;
+              b.x += nx * half; b.z += nz * half;
+            }
+          }
+          a.mesh.position.set(a.x, a.y, a.z);
+        }
+
+        // 6. Sync First-Person Camera
+        camera.position.set(player.x, player.y + player.eyeHeight, player.z);
+        const lookX = player.x - Math.sin(player.yaw) * Math.cos(player.pitch);
+        const lookY = player.y + player.eyeHeight + Math.sin(player.pitch);
+        const lookZ = player.z - Math.cos(player.yaw) * Math.cos(player.pitch);
+        camera.lookAt(lookX, lookY, lookZ);
+      }
+
+      // =========================================================================
+      // 10. HUD & LIVE NETWORK MAP RENDERER
+      // =========================================================================
+      function updateHUD() {
+        if (!currentStationData) return;
+        const st = currentStationData.stInfo;
+        const line = LINES[st.lineId];
+
+        let floorLabel = 'B2 月台層';
+        let activeLine = line;
+        if (player.ridingTrain) {
+          floorLabel = '🚇 列車車廂內';
+          activeLine = LINES[player.ridingTrain.lineId];
+        } else if (player.y > 3.5) {
+          floorLabel = 'B1 大廳層';
+        } else if (player.y < -3.0 && currentStationData.transferInfo) {
+          floorLabel = 'B3 轉乘月台';
+          activeLine = LINES[currentStationData.transferInfo.lineId];
+        }
+
+        const badge = document.getElementById('hud-line-badge');
+        badge.textContent = activeLine.id;
+        badge.style.backgroundColor = activeLine.color;
+        document.getElementById('hud-station-title').textContent = `${st.code} ${st.name}`;
+        document.getElementById('hud-floor-badge').textContent = floorLabel;
+
+        const activePlat = currentStationData.platforms.find(p => Math.abs(p.yBase - player.y) < 1.5) || currentStationData.platforms[0];
+        const t1 = activePlat.platTrains[-1];
+        const t2 = activePlat.platTrains[1];
+        const fmt = (tr) => tr.state === 'DWELL' ? '進站中' : tr.state === 'APPROACHING' ? '即將進站' : `${Math.ceil(tr.timer)}秒`;
+        const p2Dest = (tr) => tr.lineId === 'O' ? (tr.branch === 'luzhou' ? '往蘆洲' : '往迴龍') : '';
+        document.getElementById('hud-train-info').textContent = `1月台：${fmt(t1)} ｜ 2月台 ${p2Dest(t2)}：${fmt(t2)}`;
+      }
+
+      function renderLiveNetworkMap() {
+        const modal = document.getElementById('map-modal');
+        if (modal.classList.contains('hidden')) return;
+        const canvas = document.getElementById('network-map-canvas');
+        const rect = canvas.getBoundingClientRect();
+        if (canvas.width !== Math.floor(rect.width) || canvas.height !== Math.floor(rect.height)) {
+          canvas.width = Math.floor(rect.width);
+          canvas.height = Math.floor(rect.height);
+        }
+        const ctx = canvas.getContext('2d');
+        const W = canvas.width, H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+
+        // Stylized normalized coordinates for each line
+        function getStationXY(lineId, idx) {
+          const n = LINES[lineId].stations.length;
+          const t = idx / Math.max(1, n - 1);
+          if (lineId === 'R')  return [W * (0.68 - t * 0.42), H * (0.82 - t * 0.72)];
+          if (lineId === 'BL') return [W * (0.12 + t * 0.78), H * (0.76 - Math.sin(t * Math.PI) * 0.16 - t * 0.25)];
+          if (lineId === 'G')  return [W * (0.48 + (t - 0.35) * 0.45), H * (0.90 - t * 0.56)];
+          if (lineId === 'BR') return [W * (0.78 + Math.sin(t * 2.4) * 0.12), H * (0.90 - t * 0.72)];
+          if (lineId === 'Y')  return [W * (0.46 - Math.sin(t * Math.PI) * 0.28), H * (0.86 - t * 0.44)];
+          if (lineId === 'O') {
+            if (idx <= 11) {
+              const tt = idx / 11;
+              return [W * (0.44 - tt * 0.04), H * (0.88 - tt * 0.48)];
+            } else if (idx <= 20) {
+              const tt = (idx - 11) / 9;
+              return [W * (0.40 - tt * 0.30), H * (0.40 + tt * 0.22)];
+            } else {
+              const tt = (idx - 20) / 5;
+              return [W * (0.40 - tt * 0.18), H * (0.40 - tt * 0.28)];
+            }
+          }
+          return [W / 2, H / 2];
+        }
+
+        // Draw 6 Lines
+        Object.values(LINES).forEach(line => {
+          ctx.strokeStyle = line.color;
+          ctx.lineWidth = 4;
+          const routes = line.id === 'O' ? [O_HUILONG_ROUTE, O_LUZHOU_ROUTE] : [line.stations.map((_, i) => i)];
+          routes.forEach(route => {
+            ctx.beginPath();
+            route.forEach((sIdx, k) => {
+              const [x, y] = getStationXY(line.id, sIdx);
+              if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+          });
+
+          // Station dots
+          line.stations.forEach(([code], sIdx) => {
+            const [x, y] = getStationXY(line.id, sIdx);
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = line.color; ctx.lineWidth = 1.8; ctx.stroke();
+          });
+        });
+
+        // Draw all 60+ Autonomous Moving Trains!
+        bgTrains.forEach(t => {
+          const sA = t.route[t.routeIdx];
+          const sB = t.route[Math.max(0, Math.min(t.route.length - 1, t.routeIdx + t.dir))];
+          const [x1, y1] = getStationXY(t.lineId, sA);
+          const [x2, y2] = getStationXY(t.lineId, sB);
+          const p = t.state === 'TRAVEL' ? t.progress : 0;
+          const tx = x1 + (x2 - x1) * p;
+          const ty = y1 + (y2 - y1) * p;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(tx, ty, 3.6, 0, Math.PI * 2); ctx.fill();
+        });
+
+        // Draw Player Current Position Pulse
+        const st = STATION_BY_CODE[currentStationCode];
+        if (st) {
+          const [px, py] = getStationXY(st.lineId, st.idx);
+          const pulse = 8 + Math.sin(clock.elapsedTime * 6) * 3;
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(px, py, pulse, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // =========================================================================
+      // 11. SPAWN SELECTOR UI & MULTI-TOUCH QUADRANT CONTROLS
+      // =========================================================================
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-text').textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 3200);
+      }
+
+      function initSpawnModal() {
+        const quickCodes = ['R10', 'G09', 'O12', 'G12', 'BL15', 'R08'];
+        const quickWrap = document.getElementById('quick-hubs');
+        quickCodes.forEach(code => {
+          const s = STATION_BY_CODE[code];
+          const btn = document.createElement('button');
+          btn.className = 'btn-pop px-2.5 py-1 rounded-xl text-xs font-bold text-white shadow-sm';
+          btn.style.backgroundColor = LINES[s.lineId].color;
+          btn.textContent = `${s.code} ${s.name}`;
+          btn.onclick = () => selectSpawnStation(code);
+          quickWrap.appendChild(btn);
+        });
+
+        const tabsWrap = document.getElementById('line-tabs');
+        const gridWrap = document.getElementById('station-grid');
+
+        function renderLineStations(lineId) {
+          gridWrap.innerHTML = '';
+          const line = LINES[lineId];
+          line.stations.forEach(([code, name]) => {
+            const st = STATION_BY_CODE[code];
+            const btn = document.createElement('button');
+            btn.className = 'btn-pop p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-left flex items-center justify-between gap-1';
+            btn.innerHTML = `
+              <div>
+                <div class="text-[11px] font-black" style="color:${line.color}">${code}</div>
+                <div class="text-xs sm:text-sm font-bold text-slate-800">${name}</div>
+              </div>
+              ${st.transfer ? `<span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">轉乘</span>` : ''}
+            `;
+            btn.onclick = () => selectSpawnStation(code);
+            gridWrap.appendChild(btn);
+          });
+        }
+
+        Object.values(LINES).forEach((line, idx) => {
+          const tab = document.createElement('button');
+          tab.className = 'btn-pop px-3 py-1.5 rounded-xl text-xs font-black text-white shrink-0 shadow-sm';
+          tab.style.backgroundColor = line.color;
+          tab.textContent = `${line.id} ${line.name}`;
+          tab.onclick = () => renderLineStations(line.id);
+          tabsWrap.appendChild(tab);
+          if (idx === 2) renderLineStations('G'); // Default tab: G
+        });
+      }
+
+      let hasSpawnedOnce = false;
+      function selectSpawnStation(code) {
+        ensureAudio();
+        buildStationWorld(code);
+        hasSpawnedOnce = true;
+        document.getElementById('spawn-modal').classList.add('hidden');
+        document.getElementById('btn-close-spawn').classList.remove('hidden');
+        document.getElementById('hud-top').classList.remove('hidden');
+        document.getElementById('joystick-ui').classList.remove('hidden');
+        document.getElementById('controls-hint').classList.remove('hidden');
+      }
+
+      function setupInputs() {
+        const dom = renderer.domElement;
+        const knob = document.getElementById('joystick-knob');
+        const pointers = new Map();
+
+        dom.addEventListener('pointerdown', (e) => {
+          if (!hasSpawnedOnce) return;
+          ensureAudio();
+          const isQ3 = (e.clientX < window.innerWidth / 2) && (e.clientY > window.innerHeight / 2);
+          pointers.set(e.pointerId, {
+            mode: isQ3 ? 'move' : 'look',
+            startX: e.clientX, startY: e.clientY,
+            lastX: e.clientX, lastY: e.clientY
+          });
+          try { dom.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+
+        dom.addEventListener('pointermove', (e) => {
+          const p = pointers.get(e.pointerId);
+          if (!p) return;
+          if (p.mode === 'move') {
+            const maxR = 44;
+            const dx = Math.max(-maxR, Math.min(maxR, e.clientX - p.startX));
+            const dy = Math.max(-maxR, Math.min(maxR, e.clientY - p.startY));
+            player.joyX = dx / maxR;
+            player.joyY = dy / maxR;
+            knob.style.transform = `translate(${dx}px, ${dy}px)`;
+          } else {
+            const dx = e.clientX - p.lastX;
+            const dy = e.clientY - p.lastY;
+            p.lastX = e.clientX; p.lastY = e.clientY;
+            player.yaw -= dx * 0.0055;
+            player.pitch = Math.max(-1.3, Math.min(1.3, player.pitch - dy * 0.0045));
+          }
+        });
+
+        function endPtr(e) {
+          const p = pointers.get(e.pointerId);
+          if (!p) return;
+          if (p.mode === 'move') {
+            player.joyX = 0; player.joyY = 0;
+            knob.style.transform = 'translate(0px, 0px)';
+          }
+          pointers.delete(e.pointerId);
+        }
+        dom.addEventListener('pointerup', endPtr);
+        dom.addEventListener('pointercancel', endPtr);
+
+        window.addEventListener('keydown', (e) => {
+          if (e.code === 'KeyW' || e.code === 'ArrowUp') player.keys.w = true;
+          if (e.code === 'KeyS' || e.code === 'ArrowDown') player.keys.s = true;
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') player.keys.a = true;
+          if (e.code === 'KeyD' || e.code === 'ArrowRight') player.keys.d = true;
+        });
+        window.addEventListener('keyup', (e) => {
+          if (e.code === 'KeyW' || e.code === 'ArrowUp') player.keys.w = false;
+          if (e.code === 'KeyS' || e.code === 'ArrowDown') player.keys.s = false;
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') player.keys.a = false;
+          if (e.code === 'KeyD' || e.code === 'ArrowRight') player.keys.d = false;
+        });
+
+        document.getElementById('btn-station-picker').onclick = () => {
+          document.getElementById('spawn-modal').classList.remove('hidden');
+        };
+        document.getElementById('btn-close-spawn').onclick = () => {
+          document.getElementById('spawn-modal').classList.add('hidden');
+        };
+        document.getElementById('btn-map').onclick = () => {
+          document.getElementById('map-modal').classList.remove('hidden');
+          document.getElementById('map-modal').classList.add('flex');
+        };
+        document.getElementById('btn-close-map').onclick = () => {
+          document.getElementById('map-modal').classList.add('hidden');
+          document.getElementById('map-modal').classList.remove('flex');
+        };
+        document.getElementById('btn-audio').onclick = (e) => {
+          soundEnabled = !soundEnabled;
+          e.currentTarget.textContent = soundEnabled ? '🔊' : '🔇';
+          if (!soundEnabled) updateMotorAudio(0);
+        };
+      }
+
+      // =========================================================================
+      // 12. MAIN LOOP & INITIALIZATION
+      // =========================================================================
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+
+        stepAutonomousNetwork(dt);
+        if (hasSpawnedOnce) {
+          updatePlatformTrainsAndRiding(dt);
+          updatePlayerAndCollisions(dt);
+          updateHUD();
+        }
+        renderLiveNetworkMap();
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        const container = document.getElementById('canvas-container');
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0f172a);
+        scene.fog = new THREE.Fog(0x0f172a, 50, 145);
+
+        camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.15, 200);
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.domElement.className = 'webgl-canvas';
+        container.appendChild(renderer.domElement);
+
+        clock = new THREE.Clock();
+        scene.add(new THREE.AmbientLight(0xf1f5f9, 0.85));
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.55));
+
+        worldRoot = new THREE.Group();
+        trainsGroup = new THREE.Group();
+        npcGroup = new THREE.Group();
+        scene.add(worldRoot);
+        scene.add(trainsGroup);
+        scene.add(npcGroup);
+
+        initMaterials();
+        buildTunnelGeometry();
+        initAutonomousNetwork();
+        initSpawnModal();
+        setupInputs();
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>
