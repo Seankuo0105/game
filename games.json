@@ -1,1 +1,18 @@
-
+[
+  {
+    "title": "8號出口",
+    "desc": "如果無法回頭，稍微走一段距離再回頭。",
+    "image": "seankuo0105.github.io/game/exit8.jpeg",
+    "url": "seankuo0105.github.io/game/exit8.html",
+    "tag": "3D,恐怖",
+    "size": "large"
+  },
+  {
+    "title": "巴士逃脫",
+    "desc": "全部開走",
+    "image": "seankuo0105.github.io/game/bus.jpeg",
+    "url": "seankuo0105.github.io/game/bus.html",
+    "tag": "3D,經典,解謎",
+    "size": "large"
+  }
+]
