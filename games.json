@@ -16,6 +16,20 @@
     "size": "large"
   },
   {
+    "title": "殭屍末日",
+    "desc": "生存，或成為其中之一",
+    "image": "https://seankuo0105.github.io/game/zombie.jpeg",
+    "url": "https://seankuo0105.github.io/game/zombie.html",
+    "tag": "2D,生存"
+  },
+  {
+    "title": "山豬踩地雷",
+    "desc": "雇用山豬一起踩地雷",
+    "image": "https://seankuo0105.github.io/game/mine.jpeg",
+    "url": "https://seankuo0105.github.io/game/mine.html",
+    "tag": "2D,經典,解謎"
+  },
+  {
     "title": "北捷搭乘模擬器",
     "desc": "從學校搭回家看看？",
     "image": "https://seankuo0105.github.io/game/mrt.jpeg",
