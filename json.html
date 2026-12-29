@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BOAR - games.json 產生器</title>
+  <link rel="icon" type="image/png" href="https://seankuo0105.github.io/boar/pig4k.png" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: linear-gradient(160deg, #86f5ea 0%, #5ee6dc 100%);
+      min-height: 100vh;
+      padding: 24px 16px 48px;
+      color: #183046;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+    }
+    @media (min-width: 820px) {
+      .wrap { grid-template-columns: 1fr 1fr; }
+    }
+    .card {
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 22px;
+      padding: 22px;
+      box-shadow: 0 12px 30px rgba(0, 88, 99, 0.16);
+    }
+    h1 {
+      font-size: 1.35rem;
+      font-weight: 900;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    h1 img { width: 32px; height: 32px; border-radius: 8px; }
+    .field { margin-bottom: 13px; }
+    label {
+      display: block;
+      font-size: 0.88rem;
+      font-weight: 800;
+      margin-bottom: 5px;
+      color: #27515c;
+    }
+    input, textarea, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1.8px solid #d5ecee;
+      border-radius: 12px;
+      font-size: 0.95rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, textarea:focus, select:focus { border-color: #00a8b5; }
+    textarea { resize: vertical; min-height: 76px; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 10px 16px;
+      font-size: 0.92rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.12s, opacity 0.15s;
+    }
+    button:active { transform: scale(0.97); }
+    .btn-primary { background: #00a8b5; color: #fff; flex: 1; }
+    .btn-sub { background: #e1f7f5; color: #007d87; }
+    .btn-danger { background: #ffe5e5; color: #c73737; padding: 6px 10px; font-size: 0.8rem; }
+    .game-list {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+    .game-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #f2fbfa;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid #d4f1ee;
+    }
+    .game-item-info { font-size: 0.88rem; overflow: hidden; }
+    .game-item-info strong { display: block; color: #143240; }
+    .game-item-info span { color: #4b7380; font-size: 0.8rem; }
+    pre {
+      background: #142630;
+      color: #a8f5ec;
+      padding: 14px;
+      border-radius: 14px;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      overflow: auto;
+      max-height: 460px;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #143240;
+      color: #fff;
+      padding: 10px 20px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- 左邊：新增表單 -->
+    <div class="card">
+      <h1>
+        <img src="https://seankuo0105.github.io/boar/pig4k.png" alt="BOAR" />
+        BOAR games.json 產生器
+      </h1>
+
+      <div class="btn-row" style="margin-top:0; margin-bottom:14px;">
+        <button class="btn-sub" onclick="loadOnlineJson()">☁️ 讀取線上現有 games.json</button>
+      </div>
+
+      <div class="field">
+        <label>名稱 (title)</label>
+        <input id="f-title" placeholder="例如：8號出口" />
+      </div>
+      <div class="field">
+        <label>說明 (desc)</label>
+        <textarea id="f-desc" placeholder="例如：找出異常才能離開走廊！"></textarea>
+      </div>
+      <div class="field">
+        <label>圖片 (image)</label>
+        <input id="f-image" placeholder="例如：./exit8.jpeg 或完整網址" />
+      </div>
+      <div class="field">
+        <label>連結 (url)</label>
+        <input id="f-url" placeholder="例如：./exit8.html 或完整網址" />
+      </div>
+      <div class="field">
+        <label>類別 (tag，多個可用逗號隔開)</label>
+        <input id="f-tag" placeholder="例如：解謎, 恐怖" />
+      </div>
+      <div class="field">
+        <label>卡片大小 (size)</label>
+        <select id="f-size">
+          <option value="normal">一般小格 (1x1)</option>
+          <option value="large">主打大格 (2x2)</option>
+        </select>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-primary" onclick="addGame()">＋ 新增遊戲到清單</button>
+      </div>
+
+      <div id="list-box" class="game-list"></div>
+    </div>
+
+    <!-- 右邊：JSON 結果 -->
+    <div class="card">
+      <h1>📄 生成結果 (games.json)</h1>
+      <div class="btn-row" style="margin-top:0; margin-bottom:12px;">
+        <button class="btn-primary" onclick="copyJson()">📋 一鍵複製 JSON</button>
+        <button class="btn-sub" onclick="downloadJson()">⬇️ 下載 games.json</button>
+      </div>
+      <pre id="json-output">[]</pre>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const ONLINE_JSON = 'https://seankuo0105.github.io/game/games.json';
+    let games = [];
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => t.style.display = 'none', 2000);
+    }
+
+    function render() {
+      const listEl = document.getElementById('list-box');
+      listEl.innerHTML = games.map((g, i) => `
+        <div class="game-item">
+          <div class="game-item-info">
+            <strong>${i + 1}. ${g.title} ${g.size === 'large' ? '⭐大格' : ''}</strong>
+            <span>${g.tag || '無分類'} ｜ ${g.url}</span>
+          </div>
+          <button class="btn-danger" onclick="removeGame(${i})">刪除</button>
+        </div>
+      `).join('');
+
+      document.getElementById('json-output').textContent = JSON.stringify(games, null, 2);
+    }
+
+    function addGame() {
+      const title = document.getElementById('f-title').value.trim();
+      const desc = document.getElementById('f-desc').value.trim();
+      const image = document.getElementById('f-image').value.trim();
+      const url = document.getElementById('f-url').value.trim();
+      const tag = document.getElementById('f-tag').value.trim();
+      const size = document.getElementById('f-size').value;
+
+      if (!title || !url) {
+        showToast('請至少填寫「名稱」跟「連結」喔！');
+        return;
+      }
+
+      const item = { title, desc, image, url, tag };
+      if (size === 'large') item.size = 'large';
+
+      games.push(item);
+      render();
+
+      // 清空輸入框
+      ['f-title', 'f-desc', 'f-image', 'f-url', 'f-tag'].forEach(id => {
+        document.getElementById(id).value = '';
+      });
+      document.getElementById('f-size').value = 'normal';
+      showToast('已新增到清單！');
+    }
+
+    function removeGame(index) {
+      games.splice(index, 1);
+      render();
+    }
+
+    async function loadOnlineJson() {
+      try {
+        const res = await fetch(`${ONLINE_JSON}?t=${Date.now()}`);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        games = Array.isArray(data) ? data : [];
+        render();
+        showToast(`成功載入 ${games.length} 款現有遊戲！`);
+      } catch {
+        showToast('讀取失敗，可能線上還沒有 games.json 喔！');
+      }
+    }
+
+    function copyJson() {
+      const text = document.getElementById('json-output').textContent;
+      navigator.clipboard.writeText(text).then(() => showToast('已複製 JSON！'));
+    }
+
+    function downloadJson() {
+      const text = document.getElementById('json-output').textContent;
+      const blob = new Blob([text], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'games.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    render();
+  </script>
+</body>
+</html>
