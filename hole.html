@@ -1,0 +1,1626 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D 黑洞大作戰：無盡伺服器版</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- Google Fonts: Noto Sans TC & Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Noto Sans TC', 'Inter', sans-serif;
+      background-color: #e0f2fe;
+      touch-action: none;
+    }
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+    /* 3D Projected Floating Hole Nameplates */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+    .hole-label {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(4px);
+      border: 1.5px solid rgba(15, 23, 42, 0.14);
+      border-radius: 9999px;
+      padding: 2px 10px;
+      font-size: 12px;
+      font-weight: 800;
+      color: #0f172a;
+      white-space: nowrap;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
+      display: none;
+      align-items: center;
+      gap: 4px;
+    }
+    .hole-label.is-player {
+      background: rgba(37, 99, 235, 0.95);
+      color: #ffffff;
+      border-color: #93c5fd;
+    }
+    .hole-label.is-danger {
+      border-color: #ef4444;
+      color: #b91c1c;
+    }
+    .hole-label.is-edible {
+      border-color: #10b981;
+      color: #047857;
+    }
+    /* Virtual Joystick Visual */
+    #joystick-base {
+      position: fixed;
+      width: 98px;
+      height: 98px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.35);
+      border: 2px solid rgba(255, 255, 255, 0.8);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 15;
+      display: none;
+    }
+    #joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: rgba(37, 99, 235, 0.88);
+      border: 2px solid #ffffff;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+    }
+    /* Event Feed Animation */
+    @keyframes slideInLeft {
+      from { opacity: 0; transform: translateX(-18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    .feed-item {
+      animation: slideInLeft 0.25s ease-out forwards;
+    }
+    /* Live Server Pulse */
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.65; }
+    }
+    .live-dot {
+      animation: pulseDot 1.6s infinite ease-in-out;
+    }
+    .map-card {
+      transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .map-card:hover {
+      transform: translateY(-2px);
+    }
+    .map-card.selected {
+      border-color: #2563eb;
+      background-color: #eff6ff;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+    }
+    .color-swatch {
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .color-swatch.selected {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 3px #ffffff, 0 0 0 5px #2563eb;
+    }
+  </style>
+</head>
+<body class="bg-sky-100 text-slate-900">
+
+  <!-- 3D WebGL Canvas -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- 3D Projected Floating Hole Nameplates -->
+  <div id="labels-layer"></div>
+
+  <!-- Virtual Joystick Indicator -->
+  <div id="joystick-base"><div id="joystick-knob"></div></div>
+
+  <!-- =========================================================
+       LOBBY OVERLAY (Endless Live Server)
+       ========================================================= -->
+  <div id="lobby-screen" class="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-gradient-to-br from-sky-100/85 via-white/80 to-indigo-100/85 backdrop-blur-md overflow-y-auto">
+    <div class="w-full max-w-2xl bg-white/95 rounded-3xl shadow-2xl border border-slate-200/80 p-5 sm:p-7 my-auto">
+      <!-- Server Status & Selector Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3.5 border-b border-slate-100">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-1.5 rounded-full text-xs sm:text-sm font-bold">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 live-dot"></span>
+            <select id="server-select" class="bg-transparent font-extrabold text-emerald-900 focus:outline-none cursor-pointer">
+              <option value="亞洲-台北 #01">亞洲-台北 #01</option>
+              <option value="亞洲-東京 #02">亞洲-東京 #02</option>
+              <option value="亞洲-新加坡 #03">亞洲-新加坡 #03</option>
+            </select>
+          </div>
+          <div class="inline-flex items-center gap-1.5 bg-slate-100 text-slate-700 px-3 py-1.5 rounded-full text-xs font-bold">
+            <span>Ping: <span id="lobby-ping" class="text-emerald-600">21</span>ms</span>
+            <span class="text-slate-300">|</span>
+            <span>在線: <span id="lobby-online" class="text-blue-600">1,642</span></span>
+          </div>
+        </div>
+        <button id="lobby-mute-btn" class="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer">
+          🔊 音效：開
+        </button>
+      </div>
+
+      <!-- Title -->
+      <div class="text-center mb-5">
+        <div class="inline-block px-3 py-1 rounded-full bg-blue-100 text-blue-700 text-xs font-black tracking-wider mb-1.5">
+          ♾️ 無盡物件自動生成 • 無縮圈無時限 • 新玩家持續加入
+        </div>
+        <h1 class="text-2xl sm:text-4xl font-black tracking-tight text-slate-900">
+          3D 黑洞大作戰 <span class="text-blue-600">無盡伺服器</span>
+        </h1>
+        <p class="text-slate-500 text-xs sm:text-sm mt-1">
+          盡情吞噬整座世界！支援滑鼠拖曳、觸控搖桿與 WASD / 方向鍵操作
+        </p>
+      </div>
+
+      <!-- Nickname & Rim Color Row -->
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 mb-5">
+        <div class="sm:col-span-7">
+          <label for="nickname-input" class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+            玩家暱稱
+          </label>
+          <input
+            id="nickname-input"
+            type="text"
+            maxlength="12"
+            value="台北黑洞新手"
+            placeholder="輸入你的黑洞名稱..."
+            class="w-full px-4 py-2.5 rounded-2xl bg-slate-50 border-2 border-slate-200 focus:border-blue-500 focus:bg-white focus:outline-none text-slate-900 font-bold text-base transition"
+          />
+        </div>
+        <div class="sm:col-span-5">
+          <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+            黑洞外框顏色
+          </label>
+          <div id="color-picker" class="flex items-center justify-between gap-1.5 bg-slate-50 border-2 border-slate-200 rounded-2xl px-3 py-2.5">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- 5 Selectable Maps -->
+      <div class="mb-5">
+        <div class="flex items-center justify-between mb-2">
+          <label class="text-xs font-bold text-slate-500 uppercase tracking-wider">選擇無盡地圖 (260×260)</label>
+          <span class="text-xs font-bold text-blue-600 truncate max-w-[60%]" id="selected-map-desc">摩天大樓、商店、公車汽車、紅綠燈與行人</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2" id="map-selector">
+          <button data-map="city" class="map-card selected flex flex-col items-center justify-center p-2.5 rounded-2xl border-2 border-slate-200 bg-white cursor-pointer">
+            <span class="text-2xl mb-1">🏙️</span>
+            <span class="text-sm font-extrabold text-slate-800">城市</span>
+          </button>
+          <button data-map="school" class="map-card flex flex-col items-center justify-center p-2.5 rounded-2xl border-2 border-slate-200 bg-white cursor-pointer">
+            <span class="text-2xl mb-1">🏫</span>
+            <span class="text-sm font-extrabold text-slate-800">學校</span>
+          </button>
+          <button data-map="park" class="map-card flex flex-col items-center justify-center p-2.5 rounded-2xl border-2 border-slate-200 bg-white cursor-pointer">
+            <span class="text-2xl mb-1">🌳</span>
+            <span class="text-sm font-extrabold text-slate-800">公園</span>
+          </button>
+          <button data-map="apartment" class="map-card flex flex-col items-center justify-center p-2.5 rounded-2xl border-2 border-slate-200 bg-white cursor-pointer">
+            <span class="text-2xl mb-1">🏢</span>
+            <span class="text-sm font-extrabold text-slate-800">公寓</span>
+          </button>
+          <button data-map="amusement" class="map-card col-span-2 sm:col-span-1 flex flex-col items-center justify-center p-2.5 rounded-2xl border-2 border-slate-200 bg-white cursor-pointer">
+            <span class="text-2xl mb-1">🎡</span>
+            <span class="text-sm font-extrabold text-slate-800">遊樂場</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Join Server Button -->
+      <button id="start-game-btn" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-[0.99] text-white font-black text-lg shadow-lg shadow-blue-500/30 transition cursor-pointer">
+        🚀 進入無盡伺服器
+      </button>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       CONNECTING OVERLAY
+       ========================================================= -->
+  <div id="loading-screen" class="fixed inset-0 z-40 hidden items-center justify-center bg-white/90 backdrop-blur-md">
+    <div class="text-center p-8 rounded-3xl bg-white shadow-xl border border-slate-200 max-w-sm w-full mx-4">
+      <div class="w-14 h-14 mx-auto mb-4 rounded-full border-4 border-blue-100 border-t-blue-600 animate-spin"></div>
+      <h2 class="text-xl font-black text-slate-900 mb-1">正在連線至 <span id="loading-server-name">亞洲-台北 #01</span></h2>
+      <p class="text-sm font-bold text-slate-500">同步 400+ 場景物件與即時玩家資料...</p>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       IN-GAME HUD (Endless Survival)
+       ========================================================= -->
+  <div id="hud-layer" class="fixed inset-0 z-20 pointer-events-none hidden">
+    <!-- Top-Left: Live Stats & Server Event Feed -->
+    <div class="absolute top-3 left-3 sm:top-4 sm:left-4 flex flex-col gap-2 max-w-[235px] sm:max-w-xs">
+      <!-- Survival Time & Eaten Counters -->
+      <div class="bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-md rounded-2xl px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-extrabold text-slate-700">
+        <span>⏱️ <span id="hud-time" class="text-slate-900">00:00</span></span>
+        <span>📦 <span id="hud-props" class="text-blue-600">0</span></span>
+        <span>⚔️ <span id="hud-kills" class="text-rose-500">0</span></span>
+      </div>
+      <!-- Event Feed (Joins & Kills) -->
+      <div id="event-feed" class="flex flex-col gap-1.5"></div>
+    </div>
+
+    <!-- Top-Right: Server Info, Controls & Top 6 Leaderboard -->
+    <div class="absolute top-3 right-3 sm:top-4 sm:right-4 flex flex-col items-end gap-2">
+      <div class="flex items-center gap-1.5 pointer-events-auto">
+        <div class="bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-md rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span><span id="hud-ping">22</span>ms</span>
+        </div>
+        <button id="hud-mute-btn" title="靜音切換" class="bg-white/90 hover:bg-white backdrop-blur-md border border-slate-200/80 shadow-md rounded-2xl px-2.5 py-1.5 text-xs sm:text-sm font-bold text-slate-700 cursor-pointer transition">
+          🔊
+        </button>
+        <button id="hud-leave-btn" title="離開伺服器" class="bg-rose-50 hover:bg-rose-100 border border-rose-200 shadow-md rounded-2xl px-2.5 py-1.5 text-xs font-extrabold text-rose-600 cursor-pointer transition">
+          離開
+        </button>
+      </div>
+
+      <!-- Top 6 Live Leaderboard -->
+      <div class="w-44 sm:w-56 bg-white/88 backdrop-blur-md border border-slate-200/80 shadow-lg rounded-2xl p-2.5 sm:p-3">
+        <div class="text-[11px] font-black text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
+          <span>🏆 即時排行 (Top 6)</span>
+          <span>半徑</span>
+        </div>
+        <div id="leaderboard-list" class="flex flex-col gap-1 text-xs font-bold"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Left: 2D Minimap -->
+    <div class="absolute bottom-3 left-3 sm:bottom-5 sm:left-5">
+      <div class="bg-white/90 backdrop-blur-md border-2 border-slate-200/90 shadow-xl rounded-2xl p-1.5">
+        <canvas id="minimap-canvas" width="132" height="132" class="w-28 h-28 sm:w-32 sm:h-32 rounded-xl block bg-slate-100"></canvas>
+      </div>
+    </div>
+
+    <!-- Bottom-Center: Size / Score Progress -->
+    <div class="absolute bottom-3 left-1/2 -translate-x-1/2 sm:bottom-5 w-48 sm:w-64">
+      <div class="bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-xl rounded-2xl px-3.5 py-2.5">
+        <div class="flex items-center justify-between text-xs font-extrabold text-slate-700 mb-1">
+          <span>Lv.<span id="hud-level">1</span> 黑洞</span>
+          <span class="text-blue-600">分數 <span id="hud-score">0</span></span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+          <div id="hud-progress" class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full transition-all duration-150" style="width: 10%;"></div>
+        </div>
+        <div class="flex justify-between items-center mt-1 text-[11px] font-bold text-slate-500">
+          <span>半徑 <span id="hud-radius">1.4</span>m</span>
+          <span>排名 <span id="hud-rank" class="text-slate-800">#10</span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       DEATH / LEAVE SUMMARY MODAL
+       ========================================================= -->
+  <div id="gameover-screen" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 p-6 sm:p-8 text-center">
+      <div id="gameover-icon" class="text-5xl mb-2">💀</div>
+      <h2 id="gameover-title" class="text-2xl sm:text-3xl font-black text-slate-900 mb-1">遭到吞噬！</h2>
+      <p id="gameover-subtitle" class="text-sm font-bold text-rose-500 mb-5">你被 台北黑洞王 吃掉了</p>
+
+      <div class="grid grid-cols-3 gap-2.5 mb-6">
+        <div class="bg-slate-50 rounded-2xl p-2.5 border border-slate-100">
+          <div class="text-[11px] font-bold text-slate-400">存活時間</div>
+          <div id="stat-time" class="text-lg font-black text-slate-800 mt-0.5">01:24</div>
+        </div>
+        <div class="bg-slate-50 rounded-2xl p-2.5 border border-slate-100">
+          <div class="text-[11px] font-bold text-slate-400">最高排名</div>
+          <div id="stat-best-rank" class="text-lg font-black text-amber-500 mt-0.5">#2</div>
+        </div>
+        <div class="bg-slate-50 rounded-2xl p-2.5 border border-slate-100">
+          <div class="text-[11px] font-bold text-slate-400">最終半徑</div>
+          <div id="stat-size" class="text-lg font-black text-emerald-600 mt-0.5">5.8m</div>
+        </div>
+        <div class="bg-slate-50 rounded-2xl p-2.5 border border-slate-100">
+          <div class="text-[11px] font-bold text-slate-400">吞噬物件</div>
+          <div id="stat-props" class="text-lg font-black text-blue-600 mt-0.5">142</div>
+        </div>
+        <div class="bg-slate-50 rounded-2xl p-2.5 border border-slate-100">
+          <div class="text-[11px] font-bold text-slate-400">吞噬玩家</div>
+          <div id="stat-kills" class="text-lg font-black text-rose-500 mt-0.5">4</div>
+        </div>
+        <div class="bg-slate-50 rounded-2xl p-2.5 border border-slate-100">
+          <div class="text-[11px] font-bold text-slate-400">最終分數</div>
+          <div id="stat-score" class="text-lg font-black text-indigo-600 mt-0.5">1,280</div>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-2.5">
+        <button id="play-again-btn" class="flex-1 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-base shadow-md transition cursor-pointer">
+          🔄 重新加入伺服器
+        </button>
+        <button id="back-lobby-btn" class="flex-1 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-base transition cursor-pointer">
+          🏠 返回大廳
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       GAME ENGINE & ENDLESS SERVER LOGIC
+       ========================================================= -->
+  <script>
+    'use strict';
+
+    /* ---------------------------------------------------------
+       1. CONFIGURATION & CONSTANTS
+       --------------------------------------------------------- */
+    const MAP_HALF = 130;              // 260x260 huge endless map
+    const TARGET_AI_COUNT = 15;        // Maintain ~15 AI players on server
+    const AI_MAX_RADIUS = 9.5;         // Cap AI size so endless mode stays balanced
+    const PLAYER_MAX_RADIUS = 16.0;    // Generous player max radius
+    const RESPAWN_INTERVAL = 0.4;      // Auto-spawn new props every 0.4s
+
+    // Target counts per tier (Total = 420 objects)
+    const TIER_TARGETS = {
+      1: 185, // Tiny (cones, people, hydrants, trash bins, benches, balloons)
+      2: 125, // Small (cars, trees, stalls, streetlights, scooters)
+      3: 65,  // Medium (buses, cottages, gazebos, carousels, tents)
+      4: 45   // Large (skyscrapers, apartment towers, school buildings, Ferris wheels)
+    };
+
+    const MAP_DESCRIPTIONS = {
+      city: '摩天大樓、商店、公車汽車、紅綠燈與行人',
+      school: '操場跑道、教學大樓、籃球架、校車與學生',
+      park: '大草坪、噴水池、涼亭、野餐桌、熱狗攤與遊客',
+      apartment: '住宅社區大樓、停車場、機車、小超商與住戶',
+      amusement: '繽紛廣場、摩天輪、旋轉木馬、雲霄飛車塔與氣球束'
+    };
+
+    const PLAYER_RIM_COLORS = [
+      { hex: 0x2563eb, css: '#2563eb' },
+      { hex: 0xef4444, css: '#ef4444' },
+      { hex: 0x10b981, css: '#10b981' },
+      { hex: 0xf59e0b, css: '#f59e0b' },
+      { hex: 0x8b5cf6, css: '#8b5cf6' },
+      { hex: 0xec4899, css: '#ec4899' }
+    ];
+
+    const AI_RIM_COLORS = [
+      0xef4444, 0xf97316, 0xf59e0b, 0x10b981, 0x06b6d4,
+      0x8b5cf6, 0xec4899, 0x14b8a6, 0x6366f1, 0xe11d48,
+      0x84cc16, 0xd946ef, 0x0ea5e9, 0xf43f5e, 0xa855f7
+    ];
+
+    // 130+ Unique, diverse realistic player IDs (TW/ZH + EN + JP/KR style)
+    const NAME_POOL = [
+      '台北黑洞王', '珍奶微糖去冰', '滷肉飯加蛋', '信義區路人', '夜市套圈圈',
+      '吃貨阿明', '芒果冰沙', '貓咪踩鍵盤', '大腸包小腸', '雞排不要切',
+      '淡水阿給', '逢甲地瓜球', '九份芋圓', '高雄丹丹', '台南全糖',
+      '板橋通勤族', '內湖工程師', '木柵動物園', '北投泡溫泉', '陽明山看夜景',
+      '士林大香腸', '饒河胡椒餅', '寧夏蚵仔煎', '西門町潮男', '公館青蛙撞奶',
+      '永康牛肉麵', '師大鹽酥雞', '台中太陽餅', '花蓮麻糬', '宜蘭蔥油餅',
+      '嘉義火雞肉飯', '新竹貢丸湯', '彰化肉圓', '屏東黑鮪魚', '澎湖仙人掌冰',
+      '綠島梅花鹿', '小琉球海龜', '阿里山小火車', '日月潭紅茶', '墾丁衝浪客',
+      '阿嬤覺得你餓', '明天再減肥', '熬夜冠軍', '咖啡續命', '星期一症候群',
+      '薪水小偷', '準時下班', '佛系玩家', '歐皇附體', '非洲酋長',
+      '手殘黨救星', '路過打醬油', '隔壁老王', '巷口麵攤', '早餐店帥哥',
+      '飲料店店員', '外送員小陳', '超商夜班', '補習班戰神', '大學生沒睡飽',
+      '柴犬很無奈', '橘貓十隻九胖', '哈士奇拆家', '水豚君發呆', '企鵝走路',
+      '無尾熊睡覺', '柯基短腿', '兔子吃紅蘿蔔', '倉鼠跑滾輪', '松鼠藏堅果',
+      'VoidWalker', 'KuroNeko', 'PixelNinja', 'Mochi_99', 'TurboFox',
+      'SkyDrifter', 'ShadowByte', 'NeonPulse', 'StarGazer', 'CyberWolf',
+      'FrostBite', 'BlazeRunner', 'LunarEclipse', 'SolarFlare', 'NovaStrike',
+      'ApexHunter', 'DriftKing', 'EchoStorm', 'VortexX', 'GravityZero',
+      'Hyperion', 'Zenith_TW', 'OmegaCube', 'QuantumCat', 'GlitchMaster',
+      'Sora_JP', 'Haru_07', 'YukiSnow', 'SakuraBloom', 'RamenLover',
+      'MatchaLatte', 'SushiRoll', 'Takoyaki', 'UdonMaster', 'BentoBox',
+      'Minji_KR', 'Joon_98', 'KimchiPower', 'SeoulNight', 'HanRiver',
+      'BobaTea', 'MangoTango', 'ChocoMint', 'PuddingPop', 'CookieDash',
+      'LuckyStar', 'HappyPanda', 'SleepySloth', 'TinyTiger', 'MegaShark',
+      'RocketMan', 'LaserBeam', 'ThunderBolt', 'IceCreamMan', 'PizzaTime',
+      'BurgerKingTW', 'TacoTuesday', 'WaffleHouse', 'DonutKing', 'CoffeeBean'
+    ];
+
+    // Unique name manager (Guarantees ZERO duplicate AI names on screen)
+    const activeNames = new Set();
+    const recentNames = [];
+    function acquireUniqueName(playerName) {
+      const candidates = NAME_POOL.filter(n => !activeNames.has(n) && n !== playerName && !recentNames.includes(n));
+      let chosen;
+      if (candidates.length > 0) {
+        chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      } else {
+        const fallback = NAME_POOL.filter(n => !activeNames.has(n) && n !== playerName);
+        chosen = fallback.length > 0
+          ? fallback[Math.floor(Math.random() * fallback.length)]
+          : `玩家_${Math.floor(1000 + Math.random() * 8999)}`;
+      }
+      activeNames.add(chosen);
+      recentNames.push(chosen);
+      if (recentNames.length > 45) recentNames.shift();
+      return chosen;
+    }
+    function releaseName(name) {
+      activeNames.delete(name);
+    }
+
+    /* ---------------------------------------------------------
+       2. WEB AUDIO API SYNTHESIZED SOUND EFFECTS
+       --------------------------------------------------------- */
+    class SoundManager {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+      }
+      init() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+      toggleMute() {
+        this.muted = !this.muted;
+        return this.muted;
+      }
+      playPop(tier = 1) {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          const isBig = tier >= 3;
+          osc.type = isBig ? 'triangle' : 'sine';
+          const startFreq = tier === 1 ? 460 : tier === 2 ? 320 : tier === 3 ? 200 : 130;
+          osc.frequency.setValueAtTime(startFreq, now);
+          osc.frequency.exponentialRampToValueAtTime(startFreq * 0.42, now + (isBig ? 0.16 : 0.08));
+          gain.gain.setValueAtTime(isBig ? 0.18 : 0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + (isBig ? 0.18 : 0.09));
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + (isBig ? 0.19 : 0.1));
+        } catch (e) {}
+      }
+      playKill() {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(240, now);
+          osc.frequency.exponentialRampToValueAtTime(560, now + 0.12);
+          osc.frequency.exponentialRampToValueAtTime(120, now + 0.28);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.31);
+        } catch (e) {}
+      }
+      playDeath() {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          [340, 290, 240, 175].forEach((freq, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+            gain.gain.setValueAtTime(0.15, now + idx * 0.11);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.25);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + idx * 0.11);
+            osc.stop(now + idx * 0.11 + 0.26);
+          });
+        } catch (e) {}
+      }
+    }
+    const sound = new SoundManager();
+
+    /* ---------------------------------------------------------
+       3. GLOBAL STATE
+       --------------------------------------------------------- */
+    let scene, camera, renderer;
+    let worldGroup = null;
+
+    let selectedMap = 'city';
+    let selectedRimColor = PLAYER_RIM_COLORS[0].hex;
+    let gameState = 'lobby'; // 'lobby' | 'playing' | 'gameover'
+    let survivalTime = 0;
+    let bestRank = 99;
+    let lastTime = 0;
+    let propSpawnTimer = 0;
+    let nextHoleId = 1;
+
+    let holes = [];
+    let playerHole = null;
+    let props = [];
+    let fallingProps = [];
+    let pendingAIJoins = []; // Timers for new AI players joining
+
+    // Input state
+    const keys = { w: false, a: false, s: false, d: false, up: false, down: false, left: false, right: false };
+    const pointer = { active: false, startX: 0, startY: 0, dx: 0, dy: 0 };
+
+    // Material & geometry caches
+    const matCache = {};
+    function getMat(colorHex) {
+      if (!matCache[colorHex]) {
+        matCache[colorHex] = new THREE.MeshLambertMaterial({ color: colorHex });
+      }
+      return matCache[colorHex];
+    }
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const unitCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 10);
+    const unitCone = new THREE.ConeGeometry(0.5, 1, 10);
+    const unitSphere = new THREE.SphereGeometry(0.5, 10, 8);
+    const torusWheel = new THREE.TorusGeometry(5.5, 0.45, 8, 22);
+
+    /* ---------------------------------------------------------
+       4. THREE.JS INITIALIZATION
+       --------------------------------------------------------- */
+    function initThree() {
+      const canvas = document.getElementById('game-canvas');
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xdbeafe);
+      scene.fog = new THREE.Fog(0xdbeafe, 90, 240);
+
+      camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 380);
+      camera.position.set(0, 32, 26);
+      camera.lookAt(0, 0, 0);
+
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.88);
+      hemiLight.position.set(0, 100, 0);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.88);
+      dirLight.position.set(65, 110, 50);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 1024;
+      dirLight.shadow.mapSize.height = 1024;
+      const d = 140;
+      dirLight.shadow.camera.left = -d;
+      dirLight.shadow.camera.right = d;
+      dirLight.shadow.camera.top = d;
+      dirLight.shadow.camera.bottom = -d;
+      dirLight.shadow.camera.near = 15;
+      dirLight.shadow.camera.far = 280;
+      scene.add(dirLight);
+
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    function onWindowResize() {
+      if (!camera || !renderer) return;
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    /* ---------------------------------------------------------
+       5. LOW-POLY 3D PROP MODELS (4 TIERS)
+       --------------------------------------------------------- */
+    function makePerson(col) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(unitCyl, getMat(col));
+      body.scale.set(0.36, 0.78, 0.36); body.position.y = 0.39; g.add(body);
+      const head = new THREE.Mesh(unitSphere, getMat(0xfde68a));
+      head.scale.set(0.32, 0.32, 0.32); head.position.y = 0.94; g.add(head);
+      return g;
+    }
+    function makeCone() {
+      const g = new THREE.Group();
+      const c = new THREE.Mesh(unitCone, getMat(0xf97316));
+      c.scale.set(0.45, 0.75, 0.45); c.position.y = 0.38; g.add(c);
+      return g;
+    }
+    function makeHydrant() {
+      const g = new THREE.Group();
+      const b = new THREE.Mesh(unitCyl, getMat(0xdc2626));
+      b.scale.set(0.35, 0.75, 0.35); b.position.y = 0.38; g.add(b);
+      const cap = new THREE.Mesh(unitSphere, getMat(0xef4444));
+      cap.scale.set(0.38, 0.28, 0.38); cap.position.y = 0.78; g.add(cap);
+      return g;
+    }
+    function makeTrashBin() {
+      const g = new THREE.Group();
+      const b = new THREE.Mesh(unitCyl, getMat(0x475569));
+      b.scale.set(0.48, 0.72, 0.48); b.position.y = 0.36; g.add(b);
+      return g;
+    }
+    function makeBench() {
+      const g = new THREE.Group();
+      const seat = new THREE.Mesh(unitBox, getMat(0x92400e));
+      seat.scale.set(1.4, 0.18, 0.52); seat.position.y = 0.4; g.add(seat);
+      const back = new THREE.Mesh(unitBox, getMat(0x78350f));
+      back.scale.set(1.4, 0.42, 0.12); back.position.set(0, 0.68, -0.2); g.add(back);
+      g.rotation.y = Math.random() * Math.PI;
+      return g;
+    }
+    function makeBalloonBunch() {
+      const g = new THREE.Group();
+      const cols = [0xef4444, 0x3b82f6, 0xfacc15, 0xec4899];
+      for (let i = 0; i < 3; i++) {
+        const b = new THREE.Mesh(unitSphere, getMat(cols[i % cols.length]));
+        b.scale.set(0.42, 0.48, 0.42);
+        b.position.set((i - 1) * 0.22, 1.15 + (i % 2) * 0.2, 0);
+        g.add(b);
+      }
+      return g;
+    }
+    function makeLamp() {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(unitCyl, getMat(0x334155));
+      pole.scale.set(0.14, 2.9, 0.14); pole.position.y = 1.45; g.add(pole);
+      const bulb = new THREE.Mesh(unitSphere, getMat(0xfef08a));
+      bulb.scale.set(0.42, 0.42, 0.42); bulb.position.y = 2.95; g.add(bulb);
+      return g;
+    }
+    function makeTree(scale = 1) {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(unitCyl, getMat(0x78350f));
+      trunk.scale.set(0.36 * scale, 1.4 * scale, 0.36 * scale); trunk.position.y = 0.7 * scale; g.add(trunk);
+      const leaf = new THREE.Mesh(unitSphere, getMat(0x16a34a));
+      leaf.scale.set(1.75 * scale, 1.75 * scale, 1.75 * scale); leaf.position.y = 1.95 * scale; g.add(leaf);
+      return g;
+    }
+    function makeCar(col, isBus = false) {
+      const g = new THREE.Group();
+      const len = isBus ? 4.4 : 2.15;
+      const wid = isBus ? 1.55 : 1.12;
+      const base = new THREE.Mesh(unitBox, getMat(col));
+      base.scale.set(wid, isBus ? 1.35 : 0.65, len);
+      base.position.y = isBus ? 0.78 : 0.42;
+      g.add(base);
+      if (!isBus) {
+        const cab = new THREE.Mesh(unitBox, getMat(0xe2e8f0));
+        cab.scale.set(wid * 0.86, 0.48, len * 0.52); cab.position.set(0, 0.94, -0.1); g.add(cab);
+      }
+      g.rotation.y = Math.random() < 0.5 ? 0 : Math.PI / 2;
+      return g;
+    }
+    function makeStall(roofCol) {
+      const g = new THREE.Group();
+      const counter = new THREE.Mesh(unitBox, getMat(0xfef3c7));
+      counter.scale.set(1.8, 0.9, 1.2); counter.position.y = 0.45; g.add(counter);
+      const roof = new THREE.Mesh(unitBox, getMat(roofCol));
+      roof.scale.set(2.1, 0.25, 1.5); roof.position.y = 1.85; g.add(roof);
+      g.rotation.y = Math.random() * Math.PI;
+      return g;
+    }
+    function makeGazebo(roofCol = 0xb91c1c) {
+      const g = new THREE.Group();
+      const base = new THREE.Mesh(unitCyl, getMat(0xfef3c7));
+      base.scale.set(4.0, 2.2, 4.0); base.position.y = 1.1; g.add(base);
+      const roof = new THREE.Mesh(unitCone, getMat(roofCol));
+      roof.scale.set(4.8, 2.1, 4.8); roof.position.y = 3.2; g.add(roof);
+      return g;
+    }
+    function makeBuilding(w, h, d, col, roofCol = 0x475569) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(unitBox, getMat(col));
+      body.scale.set(w, h, d); body.position.y = h / 2; g.add(body);
+      const roof = new THREE.Mesh(unitBox, getMat(roofCol));
+      roof.scale.set(w * 0.92, 0.35, d * 0.92); roof.position.y = h + 0.17; g.add(roof);
+      return g;
+    }
+    function makeFerrisWheel() {
+      const g = new THREE.Group();
+      const stand = new THREE.Mesh(unitBox, getMat(0x475569));
+      stand.scale.set(1.2, 9.5, 3.8); stand.position.y = 4.75; g.add(stand);
+      const wheel = new THREE.Mesh(torusWheel, getMat(0xec4899));
+      wheel.position.y = 9.5; g.add(wheel);
+      return g;
+    }
+
+    /* ---------------------------------------------------------
+       6. THEMED PROP FACTORY & ENDLESS AUTO-SPAWNER
+       --------------------------------------------------------- */
+    const BRIGHT_COLS = [0xef4444, 0x3b82f6, 0xfacc15, 0x10b981, 0xf97316, 0x8b5cf6, 0xec4899];
+
+    function createThemedProp(mapType, tier) {
+      const c = BRIGHT_COLS[Math.floor(Math.random() * BRIGHT_COLS.length)];
+      if (tier === 1) {
+        // Tiny objects (eatRadius 0.4 ~ 0.8)
+        const r = Math.random();
+        if (mapType === 'amusement' && r < 0.35) return { mesh: makeBalloonBunch(), eatRadius: 0.48, mass: 1.3 };
+        if (r < 0.35) return { mesh: makePerson(c), eatRadius: 0.45, mass: 1.1 };
+        if (r < 0.55) return { mesh: makeCone(), eatRadius: 0.42, mass: 0.9 };
+        if (r < 0.72) return { mesh: makeHydrant(), eatRadius: 0.45, mass: 1.0 };
+        if (r < 0.86) return { mesh: makeTrashBin(), eatRadius: 0.5, mass: 1.2 };
+        return { mesh: makeBench(), eatRadius: 0.78, mass: 1.8 };
+      }
+      if (tier === 2) {
+        // Small objects (eatRadius 1.0 ~ 1.65)
+        const r = Math.random();
+        if (mapType === 'park') {
+          if (r < 0.55) return { mesh: makeTree(1.0 + Math.random() * 0.5), eatRadius: 1.25, mass: 3.4 };
+          if (r < 0.8) return { mesh: makeStall(c), eatRadius: 1.35, mass: 3.8 };
+          return { mesh: makeLamp(), eatRadius: 0.95, mass: 2.2 };
+        }
+        if (r < 0.42) return { mesh: makeCar(c, false), eatRadius: 1.2, mass: 3.6 };
+        if (r < 0.72) return { mesh: makeTree(0.95 + Math.random() * 0.4), eatRadius: 1.2, mass: 3.2 };
+        if (r < 0.88) return { mesh: makeStall(c), eatRadius: 1.35, mass: 3.8 };
+        return { mesh: makeLamp(), eatRadius: 0.95, mass: 2.2 };
+      }
+      if (tier === 3) {
+        // Medium objects (eatRadius 2.0 ~ 2.9)
+        const r = Math.random();
+        if (mapType === 'amusement' || mapType === 'park') {
+          return { mesh: makeGazebo(c), eatRadius: 2.45, mass: 13.5 };
+        }
+        if (mapType === 'school' && r < 0.55) {
+          return { mesh: makeCar(0xfacc15, true), eatRadius: 2.1, mass: 10.5 };
+        }
+        if (r < 0.48) return { mesh: makeCar(c, true), eatRadius: 2.1, mass: 10.5 };
+        return { mesh: makeBuilding(3.8, 3.6, 3.8, 0xfef3c7, c), eatRadius: 2.5, mass: 14.0 };
+      }
+      // Tier 4: Large objects (eatRadius 3.6 ~ 5.2)
+      if (mapType === 'amusement' && Math.random() < 0.25) {
+        return { mesh: makeFerrisWheel(), eatRadius: 4.5, mass: 36 };
+      }
+      const w = 5.2 + Math.random() * 3.0;
+      const d = 5.2 + Math.random() * 3.0;
+      const h = mapType === 'city' ? (9 + Math.random() * 12) : (6 + Math.random() * 7);
+      const bCols = mapType === 'school' ? [0xfef3c7, 0xfde68a] :
+                    mapType === 'apartment' ? [0xfecaca, 0xfde68a, 0xd1fae5, 0xe0e7ff] :
+                    [0x94a3b8, 0x60a5fa, 0x38bdf8, 0xf8fafc, 0x818cf8];
+      const bCol = bCols[Math.floor(Math.random() * bCols.length)];
+      return {
+        mesh: makeBuilding(w, h, d, bCol),
+        eatRadius: Math.max(w, d) * 0.55,
+        mass: w * d * 1.15
+      };
+    }
+
+    function spawnProp(mapType, tier, withPopIn = false) {
+      const margin = tier === 4 ? 10 : 5;
+      let x = 0, z = 0;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        x = (Math.random() - 0.5) * ((MAP_HALF - margin) * 2);
+        z = (Math.random() - 0.5) * ((MAP_HALF - margin) * 2);
+        // Avoid spawning directly on top of the human player
+        if (playerHole && playerHole.alive) {
+          if (Math.hypot(x - playerHole.x, z - playerHole.z) < playerHole.radius + 12) continue;
+        }
+        break;
+      }
+
+      const data = createThemedProp(mapType, tier);
+      data.mesh.position.set(x, 0, z);
+      if (withPopIn) {
+        data.mesh.scale.set(0.01, 0.01, 0.01);
+      }
+      data.mesh.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
+      worldGroup.add(data.mesh);
+
+      props.push({
+        mesh: data.mesh,
+        x,
+        z,
+        tier,
+        eatRadius: data.eatRadius,
+        mass: data.mass,
+        swallowed: false,
+        spawnAnim: withPopIn ? 0 : 1
+      });
+    }
+
+    function buildMap(mapType) {
+      if (worldGroup) scene.remove(worldGroup);
+      worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+      props = [];
+      fallingProps = [];
+
+      // Ground plane
+      const groundCols = {
+        city: 0xcbd5e1,
+        school: 0xe2e8f0,
+        park: 0x86efac,
+        apartment: 0xd6d3d1,
+        amusement: 0xfef3c7
+      };
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(MAP_HALF * 2 + 50, MAP_HALF * 2 + 50),
+        new THREE.MeshLambertMaterial({ color: groundCols[mapType] || 0xcbd5e1 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      worldGroup.add(ground);
+
+      // Decorative map ground markings
+      if (mapType === 'city' || mapType === 'apartment') {
+        const roadMat = getMat(mapType === 'city' ? 0x475569 : 0x64748b);
+        const step = mapType === 'city' ? 40 : 32;
+        for (let r = -step * 2; r <= step * 2; r += step) {
+          const h = new THREE.Mesh(new THREE.PlaneGeometry(MAP_HALF * 2, 8), roadMat);
+          h.rotation.x = -Math.PI / 2; h.position.set(0, 0.02, r); worldGroup.add(h);
+          const v = new THREE.Mesh(new THREE.PlaneGeometry(8, MAP_HALF * 2), roadMat);
+          v.rotation.x = -Math.PI / 2; v.position.set(r, 0.02, 0); worldGroup.add(v);
+        }
+      } else if (mapType === 'school') {
+        const track = new THREE.Mesh(new THREE.RingGeometry(24, 38, 44), getMat(0xdc2626));
+        track.rotation.x = -Math.PI / 2; track.position.y = 0.02; worldGroup.add(track);
+        const field = new THREE.Mesh(new THREE.CircleGeometry(24, 44), getMat(0x22c55e));
+        field.rotation.x = -Math.PI / 2; field.position.y = 0.025; worldGroup.add(field);
+      } else if (mapType === 'park') {
+        const pond = new THREE.Mesh(new THREE.CircleGeometry(18, 36), getMat(0x38bdf8));
+        pond.rotation.x = -Math.PI / 2; pond.position.y = 0.02; worldGroup.add(pond);
+      } else if (mapType === 'amusement') {
+        const plaza = new THREE.Mesh(new THREE.CircleGeometry(36, 44), getMat(0xfde68a));
+        plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.02; worldGroup.add(plaza);
+      }
+
+      // Outer border walls
+      const borderMat = getMat(0x64748b);
+      const wt = 1.6, wl = MAP_HALF * 2 + wt;
+      [
+        [0, -MAP_HALF, wl, wt], [0, MAP_HALF, wl, wt],
+        [-MAP_HALF, 0, wt, wl], [MAP_HALF, 0, wt, wl]
+      ].forEach(([wx, wz, sx, sz]) => {
+        const wMesh = new THREE.Mesh(unitBox, borderMat);
+        wMesh.scale.set(sx, 1.8, sz); wMesh.position.set(wx, 0.9, wz); worldGroup.add(wMesh);
+      });
+
+      // Spawn 420 initial props across 4 tiers
+      for (const tier of [1, 2, 3, 4]) {
+        for (let i = 0; i < TIER_TARGETS[tier]; i++) {
+          spawnProp(mapType, tier, false);
+        }
+      }
+    }
+
+    function maintainEndlessProps(dt) {
+      propSpawnTimer += dt;
+      if (propSpawnTimer < RESPAWN_INTERVAL) return;
+      propSpawnTimer = 0;
+
+      // Count current props per tier
+      const counts = { 1: 0, 2: 0, 3: 0, 4: 0 };
+      for (const p of props) counts[p.tier]++;
+
+      // Spawn up to 3 missing props per tick with pop-in animation
+      let spawned = 0;
+      for (const tier of [1, 2, 3, 4]) {
+        if (counts[tier] < TIER_TARGETS[tier] && spawned < 3) {
+          spawnProp(selectedMap, tier, true);
+          spawned++;
+        }
+      }
+    }
+
+    /* ---------------------------------------------------------
+       7. HOLE ENTITIES & CONTINUOUS AI JOINING
+       --------------------------------------------------------- */
+    function createHoleMesh(colorHex) {
+      const g = new THREE.Group();
+      const voidMesh = new THREE.Mesh(
+        new THREE.CircleGeometry(1, 32),
+        new THREE.MeshBasicMaterial({ color: 0x09090b })
+      );
+      voidMesh.rotation.x = -Math.PI / 2; voidMesh.position.y = 0.04; g.add(voidMesh);
+
+      const rimMesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.95, 1.16, 32),
+        new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide })
+      );
+      rimMesh.rotation.x = -Math.PI / 2; rimMesh.position.y = 0.05; g.add(rimMesh);
+      return g;
+    }
+
+    function radiusToMass(r) {
+      return Math.pow(r, 2.35) * 6;
+    }
+    function massToRadius(m, isPlayer = false) {
+      const cap = isPlayer ? PLAYER_MAX_RADIUS : AI_MAX_RADIUS;
+      return Math.min(cap, Math.max(0.6, Math.pow(m / 6, 1 / 2.35)));
+    }
+
+    function spawnSingleAI(initialRadius, announceJoin = false) {
+      const playerName = playerHole ? playerHole.name : '';
+      const name = acquireUniqueName(playerName);
+      const color = AI_RIM_COLORS[Math.floor(Math.random() * AI_RIM_COLORS.length)];
+
+      let x = 0, z = 0;
+      for (let attempt = 0; attempt < 25; attempt++) {
+        x = (Math.random() - 0.5) * (MAP_HALF * 1.75);
+        z = (Math.random() - 0.5) * (MAP_HALF * 1.75);
+        if (playerHole && playerHole.alive && Math.hypot(x - playerHole.x, z - playerHole.z) < 22) continue;
+        break;
+      }
+
+      const mesh = createHoleMesh(color);
+      mesh.position.set(x, 0, z);
+      mesh.scale.set(initialRadius, 1, initialRadius);
+      worldGroup.add(mesh);
+
+      const labelEl = document.createElement('div');
+      labelEl.className = 'hole-label';
+      document.getElementById('labels-layer').appendChild(labelEl);
+
+      const ai = {
+        id: nextHoleId++,
+        name,
+        isPlayer: false,
+        alive: true,
+        x,
+        z,
+        radius: initialRadius,
+        mass: radiusToMass(initialRadius),
+        kills: 0,
+        propsEaten: 0,
+        color,
+        mesh,
+        labelEl,
+        targetX: x,
+        targetZ: z,
+        retargetTimer: Math.random() * 1.5
+      };
+      holes.push(ai);
+
+      if (announceJoin) {
+        pushEventFeed(`🟢 ${name} 加入了伺服器`, 'join');
+      }
+      return ai;
+    }
+
+    function spawnInitialServerPlayers(playerNickname) {
+      document.getElementById('labels-layer').innerHTML = '';
+      activeNames.clear();
+      holes = [];
+      pendingAIJoins = [];
+
+      // Create 15 AI players with natural size distribution
+      const largeCount = 2 + Math.floor(Math.random() * 2); // 2-3 large
+      for (let i = 0; i < TARGET_AI_COUNT; i++) {
+        let r;
+        if (i < largeCount) r = 4.0 + Math.random() * 1.4;
+        else if (i < largeCount + 5) r = 2.1 + Math.random() * 1.2;
+        else r = 1.1 + Math.random() * 0.5;
+
+        const ai = spawnSingleAI(r, false);
+
+        // Pre-clear a small natural patch around the large initial AI holes
+        if (i < largeCount) {
+          const clearR = r * 2.5 + 5;
+          for (let j = props.length - 1; j >= 0; j--) {
+            const p = props[j];
+            if (Math.hypot(p.x - ai.x, p.z - ai.z) < clearR) {
+              worldGroup.remove(p.mesh);
+              props.splice(j, 1);
+            }
+          }
+        }
+      }
+
+      // Safe spawn for human player away from large AI holes
+      let px = 0, pz = 0;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const cx = (Math.random() - 0.5) * (MAP_HALF * 1.5);
+        const cz = (Math.random() - 0.5) * (MAP_HALF * 1.5);
+        let safe = true;
+        for (const h of holes) {
+          if (h.radius > 1.7 && Math.hypot(h.x - cx, h.z - cz) < h.radius * 4 + 20) {
+            safe = false; break;
+          }
+        }
+        if (safe) { px = cx; pz = cz; break; }
+      }
+
+      const startR = 1.35;
+      const pMesh = createHoleMesh(selectedRimColor);
+      pMesh.position.set(px, 0, pz);
+      pMesh.scale.set(startR, 1, startR);
+      worldGroup.add(pMesh);
+
+      const pLabel = document.createElement('div');
+      pLabel.className = 'hole-label is-player';
+      document.getElementById('labels-layer').appendChild(pLabel);
+
+      playerHole = {
+        id: 0,
+        name: playerNickname || '玩家',
+        isPlayer: true,
+        alive: true,
+        x: px,
+        z: pz,
+        radius: startR,
+        mass: radiusToMass(startR),
+        kills: 0,
+        propsEaten: 0,
+        color: selectedRimColor,
+        mesh: pMesh,
+        labelEl: pLabel
+      };
+      holes.unshift(playerHole);
+    }
+
+    /* ---------------------------------------------------------
+       8. EVENT FEED & HUD UPDATES
+       --------------------------------------------------------- */
+    function pushEventFeed(text, type = 'kill') {
+      const feed = document.getElementById('event-feed');
+      const div = document.createElement('div');
+      let style = 'bg-white/90 text-slate-800 border-slate-200';
+      if (type === 'player') style = 'bg-blue-600/95 text-white border-blue-400';
+      else if (type === 'join') style = 'bg-emerald-50/95 text-emerald-800 border-emerald-200';
+
+      div.className = `feed-item px-3 py-1.5 rounded-xl text-xs font-extrabold shadow-md backdrop-blur-md border ${style}`;
+      div.textContent = text;
+      feed.prepend(div);
+      while (feed.children.length > 5) feed.removeChild(feed.lastChild);
+      setTimeout(() => { if (div.parentNode) div.remove(); }, 5000);
+    }
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60).toString().padStart(2, '0');
+      const s = Math.floor(sec % 60).toString().padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function updateHUD() {
+      const aliveHoles = holes.filter(h => h.alive);
+      const sorted = [...aliveHoles].sort((a, b) => b.radius - a.radius);
+
+      // Top 6 Leaderboard
+      const lbEl = document.getElementById('leaderboard-list');
+      let html = '';
+      const top6 = sorted.slice(0, 6);
+      top6.forEach((h, idx) => {
+        const isMe = h.isPlayer;
+        html += `
+          <div class="flex items-center justify-between px-2 py-1 rounded-lg ${isMe ? 'bg-blue-600 text-white' : 'text-slate-700'}">
+            <span class="truncate max-w-[120px]">${idx + 1}. ${h.name}</span>
+            <span>${h.radius.toFixed(1)}m</span>
+          </div>`;
+      });
+
+      if (playerHole && playerHole.alive) {
+        const myRank = sorted.indexOf(playerHole) + 1;
+        if (myRank > 0 && myRank < bestRank) bestRank = myRank;
+        if (myRank > 6) {
+          html += `
+            <div class="flex items-center justify-between px-2 py-1 rounded-lg bg-blue-600 text-white mt-0.5">
+              <span class="truncate max-w-[120px]">${myRank}. ${playerHole.name}</span>
+              <span>${playerHole.radius.toFixed(1)}m</span>
+            </div>`;
+        }
+
+        const lvl = Math.max(1, Math.floor(playerHole.radius));
+        const pct = Math.min(100, (playerHole.radius - Math.floor(playerHole.radius)) * 100);
+        const score = Math.floor(playerHole.mass * 10);
+
+        document.getElementById('hud-time').textContent = formatTime(survivalTime);
+        document.getElementById('hud-props').textContent = playerHole.propsEaten;
+        document.getElementById('hud-kills').textContent = playerHole.kills;
+        document.getElementById('hud-level').textContent = lvl;
+        document.getElementById('hud-score').textContent = score.toLocaleString();
+        document.getElementById('hud-radius').textContent = playerHole.radius.toFixed(1);
+        document.getElementById('hud-rank').textContent = `#${myRank}`;
+        document.getElementById('hud-progress').style.width = `${Math.max(8, pct)}%`;
+      }
+      lbEl.innerHTML = html;
+
+      drawMinimap(aliveHoles);
+    }
+
+    function drawMinimap(aliveHoles) {
+      const canvas = document.getElementById('minimap-canvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(0, 0, w, h);
+
+      const toMini = (val) => ((val + MAP_HALF) / (MAP_HALF * 2)) * w;
+      for (const hole of aliveHoles) {
+        const mx = toMini(hole.x);
+        const my = toMini(hole.z);
+        const dotR = Math.max(2.5, Math.min(6.5, hole.radius * 0.65));
+        ctx.beginPath();
+        ctx.arc(mx, my, dotR, 0, Math.PI * 2);
+        if (hole.isPlayer) ctx.fillStyle = '#2563eb';
+        else if (playerHole && hole.radius > playerHole.radius * 1.05) ctx.fillStyle = '#ef4444';
+        else if (playerHole && playerHole.radius > hole.radius * 1.05) ctx.fillStyle = '#10b981';
+        else ctx.fillStyle = '#f59e0b';
+        ctx.fill();
+      }
+    }
+
+    /* ---------------------------------------------------------
+       9. MAIN ENDLESS GAMEPLAY LOOP
+       --------------------------------------------------------- */
+    function updateGame(dt) {
+      if (gameState !== 'playing') return;
+
+      survivalTime += dt;
+
+      // 1. Endless auto-spawning of themed props
+      maintainEndlessProps(dt);
+
+      // Animate newly popped-in props
+      for (const p of props) {
+        if (p.spawnAnim < 1) {
+          p.spawnAnim = Math.min(1, p.spawnAnim + dt * 3.5);
+          const s = p.spawnAnim < 0.8 ? (p.spawnAnim / 0.8) * 1.08 : 1.08 - ((p.spawnAnim - 0.8) / 0.2) * 0.08;
+          p.mesh.scale.set(s, s, s);
+        }
+      }
+
+      // 2. Process pending new AI players joining the server
+      for (let i = pendingAIJoins.length - 1; i >= 0; i--) {
+        pendingAIJoins[i] -= dt;
+        if (pendingAIJoins[i] <= 0) {
+          pendingAIJoins.splice(i, 1);
+          spawnSingleAI(1.2 + Math.random() * 0.45, true);
+        }
+      }
+
+      // 3. Player Movement
+      if (playerHole && playerHole.alive) {
+        let vx = 0, vz = 0;
+        if (keys.w || keys.up) vz -= 1;
+        if (keys.s || keys.down) vz += 1;
+        if (keys.a || keys.left) vx -= 1;
+        if (keys.d || keys.right) vx += 1;
+
+        if (pointer.active && (Math.abs(pointer.dx) > 4 || Math.abs(pointer.dy) > 4)) {
+          vx = pointer.dx;
+          vz = pointer.dy;
+        }
+        const len = Math.hypot(vx, vz);
+        if (len > 0.01) {
+          const speed = Math.max(7.5, 14.5 - playerHole.radius * 0.35);
+          playerHole.x += (vx / len) * speed * dt;
+          playerHole.z += (vz / len) * speed * dt;
+        }
+        clampHole(playerHole);
+      }
+
+      // 4. AI Movement (STRICT: NEVER chases or targets the human player)
+      for (const ai of holes) {
+        if (ai.isPlayer || !ai.alive) continue;
+        ai.retargetTimer -= dt;
+        const distToTarget = Math.hypot(ai.targetX - ai.x, ai.targetZ - ai.z);
+
+        if (ai.retargetTimer <= 0 || distToTarget < 1.8) {
+          let bestProp = null;
+          let bestDist = 42;
+          for (let k = 0; k < 20; k++) {
+            if (props.length === 0) break;
+            const p = props[Math.floor(Math.random() * props.length)];
+            if (p.swallowed || p.eatRadius >= ai.radius * 0.92) continue;
+            const d = Math.hypot(p.x - ai.x, p.z - ai.z);
+            if (d < bestDist) {
+              bestDist = d;
+              bestProp = p;
+            }
+          }
+          if (bestProp) {
+            ai.targetX = bestProp.x;
+            ai.targetZ = bestProp.z;
+          } else {
+            ai.targetX = (Math.random() - 0.5) * (MAP_HALF * 1.75);
+            ai.targetZ = (Math.random() - 0.5) * (MAP_HALF * 1.75);
+          }
+          ai.retargetTimer = 1.4 + Math.random() * 2.0;
+        }
+
+        const dx = ai.targetX - ai.x;
+        const dz = ai.targetZ - ai.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.2) {
+          const speed = Math.max(6.2, 12.2 - ai.radius * 0.35);
+          ai.x += (dx / d) * speed * dt;
+          ai.z += (dz / d) * speed * dt;
+        }
+        clampHole(ai);
+      }
+
+      // 5. Swallowing 3D Props
+      for (let i = props.length - 1; i >= 0; i--) {
+        const p = props[i];
+        if (p.swallowed || p.spawnAnim < 0.7) continue;
+        for (const h of holes) {
+          if (!h.alive) continue;
+          if (p.eatRadius < h.radius * 0.96) {
+            if (Math.hypot(p.x - h.x, p.z - h.z) < h.radius * 0.92) {
+              p.swallowed = true;
+              fallingProps.push({
+                prop: p,
+                hole: h,
+                progress: 0,
+                tiltX: (Math.random() - 0.5) * 2.4,
+                tiltZ: (Math.random() - 0.5) * 2.4
+              });
+              props.splice(i, 1);
+              break;
+            }
+          }
+        }
+      }
+
+      // Animate falling props
+      for (let i = fallingProps.length - 1; i >= 0; i--) {
+        const fp = fallingProps[i];
+        fp.progress += dt * 3.5;
+        const m = fp.prop.mesh;
+        m.position.x += (fp.hole.x - m.position.x) * Math.min(1, dt * 10);
+        m.position.z += (fp.hole.z - m.position.z) * Math.min(1, dt * 10);
+        m.position.y -= dt * (6.5 + fp.prop.eatRadius * 3);
+        m.rotation.x += fp.tiltX * dt * 3.5;
+        m.rotation.z += fp.tiltZ * dt * 3.5;
+
+        if (fp.progress >= 1 || m.position.y < -7) {
+          worldGroup.remove(m);
+          if (fp.hole.alive) {
+            fp.hole.mass += fp.prop.mass;
+            fp.hole.radius = massToRadius(fp.hole.mass, fp.hole.isPlayer);
+            fp.hole.propsEaten += 1;
+            if (fp.hole.isPlayer) sound.playPop(fp.prop.tier);
+          }
+          fallingProps.splice(i, 1);
+        }
+      }
+
+      // 6. Hole vs Hole Swallowing
+      for (let i = 0; i < holes.length; i++) {
+        const a = holes[i];
+        if (!a.alive) continue;
+        for (let j = i + 1; j < holes.length; j++) {
+          const b = holes[j];
+          if (!b.alive) continue;
+          const dist = Math.hypot(a.x - b.x, a.z - b.z);
+          if (a.radius > b.radius * 1.05 && dist < a.radius * 0.84) {
+            eliminateHole(b, a);
+          } else if (b.radius > a.radius * 1.05 && dist < b.radius * 0.84) {
+            eliminateHole(a, b);
+          }
+        }
+      }
+
+      // 7. Update Hole Meshes
+      for (const h of holes) {
+        if (!h.alive) continue;
+        h.mesh.position.set(h.x, 0, h.z);
+        h.mesh.scale.set(h.radius, 1, h.radius);
+      }
+
+      // 8. Smooth Follow Camera
+      if (playerHole && playerHole.alive) {
+        const zoom = Math.max(19, 15.5 + playerHole.radius * 4.1);
+        camera.position.x += (playerHole.x - camera.position.x) * Math.min(1, dt * 6);
+        camera.position.y += (zoom * 1.05 - camera.position.y) * Math.min(1, dt * 4);
+        camera.position.z += (playerHole.z + zoom * 0.78 - camera.position.z) * Math.min(1, dt * 6);
+        camera.lookAt(playerHole.x, 0, playerHole.z);
+      }
+
+      updateFloatingLabels();
+    }
+
+    function clampHole(h) {
+      const limit = MAP_HALF - h.radius;
+      if (h.x < -limit) h.x = -limit;
+      if (h.x > limit) h.x = limit;
+      if (h.z < -limit) h.z = -limit;
+      if (h.z > limit) h.z = limit;
+    }
+
+    function eliminateHole(victim, killer) {
+      if (!victim.alive) return;
+      victim.alive = false;
+      worldGroup.remove(victim.mesh);
+      if (victim.labelEl && victim.labelEl.parentNode) victim.labelEl.remove();
+
+      if (killer && killer.alive) {
+        killer.kills += 1;
+        killer.mass += victim.mass * 0.65;
+        killer.radius = massToRadius(killer.mass, killer.isPlayer);
+        pushEventFeed(
+          `⚫ ${killer.name} 吞噬了 ${victim.name}`,
+          (killer.isPlayer || victim.isPlayer) ? 'player' : 'kill'
+        );
+        if (killer.isPlayer) sound.playKill();
+      }
+
+      if (victim.isPlayer) {
+        endMatch(killer ? killer.name : null);
+      } else {
+        releaseName(victim.name);
+        // Schedule a brand-new AI player to join in 2 to 5 seconds
+        pendingAIJoins.push(2 + Math.random() * 3);
+      }
+    }
+
+    function updateFloatingLabels() {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const tempV = new THREE.Vector3();
+
+      for (const h of holes) {
+        if (!h.alive) continue;
+        tempV.set(h.x, 0.9, h.z - h.radius * 0.7);
+        tempV.project(camera);
+
+        if (tempV.z > 1) { h.labelEl.style.display = 'none'; continue; }
+        const sx = (tempV.x * 0.5 + 0.5) * width;
+        const sy = (-tempV.y * 0.5 + 0.5) * height;
+        if (sx < -70 || sx > width + 70 || sy < -40 || sy > height + 40) {
+          h.labelEl.style.display = 'none'; continue;
+        }
+
+        h.labelEl.style.display = 'flex';
+        h.labelEl.style.left = `${sx}px`;
+        h.labelEl.style.top = `${sy}px`;
+        h.labelEl.textContent = `${h.name} (${h.radius.toFixed(1)}m)`;
+
+        if (!h.isPlayer && playerHole && playerHole.alive) {
+          h.labelEl.classList.remove('is-danger', 'is-edible');
+          if (h.radius > playerHole.radius * 1.05) h.labelEl.classList.add('is-danger');
+          else if (playerHole.radius > h.radius * 1.05) h.labelEl.classList.add('is-edible');
+        }
+      }
+    }
+
+    /* ---------------------------------------------------------
+       10. MATCH LIFECYCLE
+       --------------------------------------------------------- */
+    function startMatch() {
+      sound.init();
+      const nickname = document.getElementById('nickname-input').value.trim() || '玩家';
+      const serverName = document.getElementById('server-select').value;
+      document.getElementById('loading-server-name').textContent = serverName;
+
+      document.getElementById('lobby-screen').classList.add('hidden');
+      document.getElementById('gameover-screen').classList.add('hidden');
+
+      const loadingEl = document.getElementById('loading-screen');
+      loadingEl.classList.remove('hidden');
+      loadingEl.classList.add('flex');
+
+      setTimeout(() => {
+        buildMap(selectedMap);
+        spawnInitialServerPlayers(nickname);
+        survivalTime = 0;
+        bestRank = TARGET_AI_COUNT + 1;
+        document.getElementById('event-feed').innerHTML = '';
+        pushEventFeed(`🟢 ${nickname} 加入了 ${serverName}`, 'join');
+
+        loadingEl.classList.add('hidden');
+        loadingEl.classList.remove('flex');
+        document.getElementById('hud-layer').classList.remove('hidden');
+
+        gameState = 'playing';
+        updateHUD();
+      }, 650);
+    }
+
+    function endMatch(killerName) {
+      gameState = 'gameover';
+      if (killerName) sound.playDeath();
+
+      document.getElementById('gameover-icon').textContent = killerName ? '💀' : '👋';
+      document.getElementById('gameover-title').textContent = killerName ? '遭到吞噬！' : '已離開伺服器';
+      document.getElementById('gameover-subtitle').textContent = killerName
+        ? `你被 ${killerName} 吞噬了`
+        : '本次無盡生存紀錄已結算';
+
+      document.getElementById('stat-time').textContent = formatTime(survivalTime);
+      document.getElementById('stat-best-rank').textContent = `#${Math.min(bestRank, TARGET_AI_COUNT + 1)}`;
+      document.getElementById('stat-size').textContent = `${playerHole ? playerHole.radius.toFixed(1) : '1.4'}m`;
+      document.getElementById('stat-props').textContent = playerHole ? playerHole.propsEaten : 0;
+      document.getElementById('stat-kills').textContent = playerHole ? playerHole.kills : 0;
+      document.getElementById('stat-score').textContent = playerHole ? Math.floor(playerHole.mass * 10).toLocaleString() : '0';
+
+      const goEl = document.getElementById('gameover-screen');
+      goEl.classList.remove('hidden');
+      goEl.classList.add('flex');
+    }
+
+    function backToLobby() {
+      gameState = 'lobby';
+      document.getElementById('gameover-screen').classList.add('hidden');
+      document.getElementById('gameover-screen').classList.remove('flex');
+      document.getElementById('hud-layer').classList.add('hidden');
+      document.getElementById('lobby-screen').classList.remove('hidden');
+    }
+
+    /* ---------------------------------------------------------
+       11. INPUT & UI SETUP
+       --------------------------------------------------------- */
+    function setupInputs() {
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w') keys.w = true;
+        if (k === 'a') keys.a = true;
+        if (k === 's') keys.s = true;
+        if (k === 'd') keys.d = true;
+        if (e.key === 'ArrowUp') keys.up = true;
+        if (e.key === 'ArrowDown') keys.down = true;
+        if (e.key === 'ArrowLeft') keys.left = true;
+        if (e.key === 'ArrowRight') keys.right = true;
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w') keys.w = false;
+        if (k === 'a') keys.a = false;
+        if (k === 's') keys.s = false;
+        if (k === 'd') keys.d = false;
+        if (e.key === 'ArrowUp') keys.up = false;
+        if (e.key === 'ArrowDown') keys.down = false;
+        if (e.key === 'ArrowLeft') keys.left = false;
+        if (e.key === 'ArrowRight') keys.right = false;
+      });
+
+      const canvas = document.getElementById('game-canvas');
+      const joyBase = document.getElementById('joystick-base');
+      const joyKnob = document.getElementById('joystick-knob');
+
+      function onStart(clientX, clientY) {
+        if (gameState !== 'playing') return;
+        pointer.active = true;
+        pointer.startX = clientX; pointer.startY = clientY;
+        pointer.dx = 0; pointer.dy = 0;
+        joyBase.style.display = 'block';
+        joyBase.style.left = `${clientX}px`;
+        joyBase.style.top = `${clientY}px`;
+        joyKnob.style.transform = 'translate(-50%, -50%)';
+      }
+      function onMove(clientX, clientY) {
+        if (!pointer.active) return;
+        pointer.dx = clientX - pointer.startX;
+        pointer.dy = clientY - pointer.startY;
+        const maxR = 34;
+        const dist = Math.min(Math.hypot(pointer.dx, pointer.dy), maxR);
+        const ang = Math.atan2(pointer.dy, pointer.dx);
+        joyKnob.style.transform = `translate(calc(-50% + ${Math.cos(ang) * dist}px), calc(-50% + ${Math.sin(ang) * dist}px))`;
+      }
+      function onEnd() {
+        pointer.active = false; pointer.dx = 0; pointer.dy = 0;
+        joyBase.style.display = 'none';
+      }
+
+      canvas.addEventListener('mousedown', (e) => onStart(e.clientX, e.clientY));
+      window.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY));
+      window.addEventListener('mouseup', onEnd);
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) onStart(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      window.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) onMove(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      window.addEventListener('touchend', onEnd);
+    }
+
+    function setupUI() {
+      // Rim color picker
+      const picker = document.getElementById('color-picker');
+      PLAYER_RIM_COLORS.forEach((c, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `color-swatch w-7 h-7 rounded-full cursor-pointer ${idx === 0 ? 'selected' : ''}`;
+        btn.style.backgroundColor = c.css;
+        btn.addEventListener('click', () => {
+          picker.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected'));
+          btn.classList.add('selected');
+          selectedRimColor = c.hex;
+        });
+        picker.appendChild(btn);
+      });
+
+      // Map selector
+      const mapBtns = document.querySelectorAll('#map-selector .map-card');
+      mapBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mapBtns.forEach(b => b.classList.remove('selected'));
+          btn.classList.add('selected');
+          selectedMap = btn.getAttribute('data-map');
+          document.getElementById('selected-map-desc').textContent = MAP_DESCRIPTIONS[selectedMap];
+        });
+      });
+
+      document.getElementById('start-game-btn').addEventListener('click', startMatch);
+      document.getElementById('play-again-btn').addEventListener('click', startMatch);
+      document.getElementById('back-lobby-btn').addEventListener('click', backToLobby);
+      document.getElementById('hud-leave-btn').addEventListener('click', () => endMatch(null));
+
+      const updateMuteUI = () => {
+        const m = sound.muted;
+        document.getElementById('lobby-mute-btn').textContent = m ? '🔇 音效：關' : '🔊 音效：開';
+        document.getElementById('hud-mute-btn').textContent = m ? '🔇' : '🔊';
+      };
+      document.getElementById('lobby-mute-btn').addEventListener('click', () => { sound.toggleMute(); updateMuteUI(); });
+      document.getElementById('hud-mute-btn').addEventListener('click', () => { sound.toggleMute(); updateMuteUI(); });
+
+      // Fluctuating live ping & online player count
+      setInterval(() => {
+        const ping = 16 + Math.floor(Math.random() * 18);
+        document.getElementById('hud-ping').textContent = ping;
+        document.getElementById('lobby-ping').textContent = ping;
+        const online = 1580 + Math.floor(Math.random() * 120);
+        document.getElementById('lobby-online').textContent = online.toLocaleString();
+      }, 2200);
+    }
+
+    /* ---------------------------------------------------------
+       12. RENDER LOOP
+       --------------------------------------------------------- */
+    let hudTimer = 0;
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
+      lastTime = now;
+
+      if (gameState === 'playing') {
+        updateGame(dt);
+        hudTimer += dt;
+        if (hudTimer >= 0.16) {
+          hudTimer = 0;
+          updateHUD();
+        }
+      } else if (gameState === 'lobby' && worldGroup) {
+        const t = now * 0.00022;
+        camera.position.set(Math.cos(t) * 62, 42, Math.sin(t) * 62);
+        camera.lookAt(0, 0, 0);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      initThree();
+      buildMap('city');
+      setupInputs();
+      setupUI();
+      lastTime = performance.now();
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>
