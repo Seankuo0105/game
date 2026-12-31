@@ -57,5 +57,13 @@
     "image": "https://seankuo0105.github.io/game/smartschool.jpeg",
     "url": "https://scratch.mit.edu/projects/1048007755/embed",
     "tag": "2D,生存"
+  },
+  {
+    "title": "超市大亨",
+    "desc": "經營超市",
+    "image": "https://seankuo0105.github.io/game/market.png",
+    "url": "https://seankuo0105.github.io/game/market.html",
+    "tag": "精選,模擬器,3D",
+    "size": "large"
   }
 ]
