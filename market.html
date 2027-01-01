@@ -1538,7 +1538,11 @@
         targetShelf: null,
         targetPos: new THREE.Vector3((Math.random() - 0.5) * 1.2, 0, 6.2),
         assignedLane: null,
-        patience: type === 'picky' ? 20 : 34
+        patience: type === 'picky' ? 20 : 34,
+        fleePhase: 'door',
+        stunTimer: 0,
+        gateTriggered: false,
+        slowed: false
       });
     }
 
@@ -1569,6 +1573,7 @@
         }
         if (c.type === 'thief' && c.cart.length > 0) {
           c.state = 'fleeing';
+          c.fleePhase = 'door';
           c.targetPos.set(0, 0, 7.6);
           sfx.alarm();
           showToast('🚨 小偷抓了東西想衝出大門！快抓人！', 'danger');
@@ -1613,8 +1618,16 @@
       spawnPopup(thief.rig.root.position, `追回 +$${reward}`);
       showToast(`🛡️ ${byName}成功逮捕小偷！追回 +$${reward}`, 'success');
       thief.type = 'regular';
-      thief.state = 'walkAway';
-      thief.targetPos.set(thief.exitSide * 38, 0, 7.6);
+      thief.stunTimer = 0;
+      thief.slowed = false;
+      // 在店內被抓時先走回自動大門再離場，避免穿牆
+      if (thief.rig.root.position.z < 6.8) {
+        thief.state = 'exitDoor';
+        thief.targetPos.set(0, 0, 7.6);
+      } else {
+        thief.state = 'walkAway';
+        thief.targetPos.set(thief.exitSide * 38, 0, 7.6);
+      }
       updateHUD();
     }
 
@@ -1684,13 +1697,32 @@
             }
           }
         } else if (c.state === 'fleeing') {
-          if (state.antiTheftGate && c.rig.root.position.z > 4.6 && c.rig.root.position.z < 5.7) {
-            catchThief(c, '防盜感應門'); continue;
+          // 防盜感應門：觸發警報、短暫定身並減速，保留保全與玩家抓捕價值
+          if (state.antiTheftGate && !c.gateTriggered && c.rig.root.position.z > 4.6 && c.rig.root.position.z < 5.7) {
+            c.gateTriggered = true;
+            c.stunTimer = 1.4;
+            c.slowed = true;
+            sfx.alarm();
+            spawnPopup(c.rig.root.position, '🚨 警報減速！');
+            showToast('🚨 防盜門警報響起！小偷受驚減速，快派保全或親自抓捕！', 'warn');
           }
-          if (moveRig(c.rig, c.targetPos, spd * 1.08, dt)) {
-            showToast(`💸 小偷逃走了！損失 $${c.cartValue}`, 'danger');
-            c.state = 'walkAway';
-            c.targetPos.set(c.exitSide * 38, 0, 7.6);
+          if (c.stunTimer > 0) {
+            c.stunTimer -= dt;
+            c.rig.headG.rotation.y = Math.sin(performance.now() * 0.025) * 0.45;
+            continue;
+          }
+          c.rig.headG.rotation.y = 0;
+          const fleeSpd = c.slowed ? spd * 0.52 : spd * 1.08;
+          if (moveRig(c.rig, c.targetPos, fleeSpd, dt)) {
+            if (c.fleePhase === 'door') {
+              // 衝出大門後沿人行道逃跑，直到遠處消失前皆可逮捕
+              c.fleePhase = 'street';
+              c.targetPos.set(c.exitSide * 38, 0, 7.6);
+            } else {
+              showToast(`💸 小偷逃走了！損失 $${c.cartValue}`, 'danger');
+              scene.remove(c.rig.root);
+              customers.splice(i, 1);
+            }
           }
         } else if (c.state === 'exitDoor') {
           if (moveRig(c.rig, c.targetPos, spd, dt)) {
@@ -1727,7 +1759,7 @@
     }
 
     // =========================================================================
-    // 13. 無限制多雇用員工 AI（收銀 / 實體搬箱補貨 / 保全 / 清潔）
+    // 13. 無限制多雇用員工 AI（收銀 / 實體搬箱補貨 / 保全 / 清潔 / 採購經理）
     // =========================================================================
     const staffList = []; // { id, role, rig, state, targetBox, targetShelf, targetTrash, timer }
     let staffIdCounter = 1;
@@ -1790,15 +1822,23 @@
           }
         } else if (st.role === 'restocker') {
           if (st.state === 'idle') {
-            const availBox = worldBoxes.find(b => !b.heldBy && !b.reservedBy);
-            if (availBox) {
-              const shelf = shelves.find(s => s.def.id === availBox.shelfId && s.bought && s.stock < getShelfMaxCap());
-              if (shelf) {
-                availBox.reservedBy = st.id;
-                st.targetBox = availBox;
-                st.targetShelf = shelf;
-                st.state = 'toBox';
+            // 掃描所有可用紙箱，優先挑最缺貨的貨架去補（修復第一箱滿貨導致發呆 Bug）
+            const maxCap = getShelfMaxCap();
+            let bestBox = null, bestShelf = null, lowestStock = Infinity;
+            for (const b of worldBoxes) {
+              if (b.heldBy || b.reservedBy) continue;
+              const shelf = shelves.find(s => s.def.id === b.shelfId && s.bought && s.stock < maxCap);
+              if (shelf && shelf.stock < lowestStock) {
+                lowestStock = shelf.stock;
+                bestBox = b;
+                bestShelf = shelf;
               }
+            }
+            if (bestBox && bestShelf) {
+              bestBox.reservedBy = st.id;
+              st.targetBox = bestBox;
+              st.targetShelf = bestShelf;
+              st.state = 'toBox';
             }
           } else if (st.state === 'toBox') {
             const b = st.targetBox;
@@ -2032,11 +2072,11 @@
         });
       });
 
-      // 逃跑小偷
+      // 逃跑小偷（離開消失前皆可逮捕）
       customers.forEach(c => {
         if (c.type === 'thief' && c.state === 'fleeing') {
           list.push({
-            id: c.id, pos: c.rig.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), maxDist: 22,
+            id: c.id, pos: c.rig.root.position.clone().add(new THREE.Vector3(0, 2.2, 0)), maxDist: 35,
             urgent: true,
             html: `<div class="text-xs font-black">🚨 小偷逃跑中！</div><div class="text-[11px] bg-rose-500 text-white font-black rounded-md px-1.5 py-0.5 mt-0.5">[E / 點擊] 逮捕</div>`,
             action: () => catchThief(c, '店長')
@@ -2447,7 +2487,7 @@
         });
       } else if (state.activeTab === 'upgrade') {
         const ups = [
-          { name: '🛡️ 防盜感應門', desc: '自動於入口攔截小偷', cost: 260, owned: state.antiTheftGate, buy: () => { state.antiTheftGate = true; gateGroup.visible = true; } },
+          { name: '🛡️ 防盜感應門', desc: '觸發警報並定身減速小偷，配合保全抓捕', cost: 260, owned: state.antiTheftGate, buy: () => { state.antiTheftGate = true; gateGroup.visible = true; } },
           { name: `📦 貨架擴容 (Lv.${state.shelfCapLevel}/4)`, desc: `每座容量 ${getShelfMaxCap()} → ${getShelfMaxCap() + 4} 件`, cost: 220 * state.shelfCapLevel, owned: state.shelfCapLevel >= 4, buy: () => { state.shelfCapLevel++; shelves.forEach(syncShelfVisuals); } },
           { name: `🚚 物流貨車升級 (Lv.${state.truckLevel})`, desc: '縮短抵達時間並提升進貨折扣', cost: Math.round(300 * Math.pow(1.45, state.truckLevel - 1)), owned: false, buy: () => { state.truckLevel++; } },
           { name: `🤖 自助結帳 AI 加速 (Lv.${state.scoSpeedLevel})`, desc: '提升所有自助結帳機掃碼速度', cost: Math.round(350 * Math.pow(1.5, state.scoSpeedLevel - 1)), owned: false, buy: () => { state.scoSpeedLevel++; } },
